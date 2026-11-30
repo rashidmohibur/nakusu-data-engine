@@ -1,0 +1,97 @@
+-- Run against the target database (the one in DB_URL) as a user with SYSTEM_VARIABLES_ADMIN.
+-- Database is the source of truth: tables inherit utf8mb4 + Japanese collation
+-- (accent/case sensitive: ハ≠バ≠パ, A≠a), and the server runs in JST.
+SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
+ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+-- Server-wide defaults, written to mysqld-auto.cnf so they survive restarts.
+-- time_zone: fixed offset (Japan has no DST), so MySQL's tz tables aren't needed.
+SET PERSIST time_zone = '+09:00';
+SET PERSIST character_set_server = 'utf8mb4';
+SET PERSIST collation_server = 'utf8mb4_unicode_ci';
+-- Applied by the server to every new connection (skipped for CONNECTION_ADMIN users such as root),
+-- so clients never choose the session charset/collation.
+SET PERSIST init_connect = 'SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci';
+SET time_zone = '+09:00';
+
+DROP TABLE IF EXISTS tbl_project;
+CREATE TABLE tbl_project (
+    project_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    project_name VARCHAR(200) NOT NULL DEFAULT '',
+    target_month VARCHAR(16) NOT NULL DEFAULT '',
+    is_test_project BOOLEAN NOT NULL DEFAULT FALSE,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS tbl_upsider;
+CREATE TABLE tbl_upsider (
+    upsider_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    project_id INT NOT NULL,
+    row_index INT UNSIGNED NOT NULL,
+    transaction_date VARCHAR(32) NOT NULL DEFAULT '',
+    merchant VARCHAR(200) NOT NULL DEFAULT '',
+    settlement_id VARCHAR(64) NOT NULL DEFAULT '',
+    url VARCHAR(1200) NOT NULL DEFAULT '',
+    withdrawal_amount INT NULL,
+    deposit_amount INT NULL,
+    currency VARCHAR(10) NOT NULL DEFAULT '',
+    foreign_currency_amount DOUBLE NULL,
+    exchange_rate DOUBLE NULL,
+    card_name VARCHAR(200) NOT NULL DEFAULT '',
+    group_name VARCHAR(200) NOT NULL DEFAULT '',
+    cardholder_name VARCHAR(200) NOT NULL DEFAULT '',
+    debit_account VARCHAR(200) NOT NULL DEFAULT '',
+    debit_tax_class VARCHAR(10) NOT NULL DEFAULT '',
+    credit_account VARCHAR(200) NOT NULL DEFAULT '',
+    credit_tax_class VARCHAR(200) NOT NULL DEFAULT '',
+    application_id VARCHAR(200) NOT NULL DEFAULT '',
+    application_status VARCHAR(200) NOT NULL DEFAULT '',
+    memo TEXT,
+    remarks TEXT,
+    receipt_count INT NULL,
+    foreign_fee_incl_tax DOUBLE NULL,
+    foreign_fee_tax_rate ENUM('10%', '8%', '0%', 'UNKNOWN') NULL,
+    registered_business_name VARCHAR(200) NULL,
+    registration_number VARCHAR(14) NULL,
+    registration_check_result BOOLEAN NULL,
+    receipt_file_names JSON NOT NULL DEFAULT (JSON_ARRAY()),
+    process_status ENUM('UNPROCESSED', 'PROCESSED', 'MODIFIED') NOT NULL DEFAULT 'UNPROCESSED',
+    locked BOOLEAN NOT NULL DEFAULT FALSE,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    KEY ix_upsider_project_id (project_id),
+    -- Natural key; CSV re-imports upsert on it (INSERT ... ON DUPLICATE KEY UPDATE).
+    UNIQUE KEY uk_upsider_date_settlement (transaction_date, settlement_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS tbl_nakusu;
+CREATE TABLE tbl_nakusu (
+    nakusu_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    row_index INT NOT NULL,
+    email VARCHAR(200) NOT NULL DEFAULT '',
+    cardholder_name VARCHAR(200) NOT NULL DEFAULT '',
+    settlement_id VARCHAR(64) NOT NULL DEFAULT '',
+    transaction_date DATE DEFAULT NULL,
+    merchant VARCHAR(200) NOT NULL DEFAULT '',
+    url VARCHAR(1000) NOT NULL DEFAULT '',
+    withdrawal_amount INT NULL,
+    group_name VARCHAR(200) NOT NULL DEFAULT '',
+    sub_department VARCHAR(1000) NULL,
+    summary TEXT,
+    account VARCHAR(200) NOT NULL DEFAULT '',
+    sub_account VARCHAR(200) NOT NULL DEFAULT '',
+    approval_number VARCHAR(20) NOT NULL DEFAULT '',
+    tax_rate ENUM('10%', '8%', '0%', 'UNKNOWN') NOT NULL DEFAULT 'UNKNOWN',
+    registration_number VARCHAR(14) NOT NULL DEFAULT '',
+    memo TEXT,
+    image_src VARCHAR(1000) NOT NULL DEFAULT '',
+    category VARCHAR(200) NOT NULL DEFAULT '',
+    record_type ENUM('Original', 'TenPercent', 'EightPercent', 'ZeroPercent') NOT NULL DEFAULT 'Original',
+    user_name VARCHAR(200) NOT NULL DEFAULT '',
+    is_prepaid BOOLEAN NOT NULL DEFAULT FALSE,
+    use_date DATE NULL,
+    service_type VARCHAR(200) NULL,
+    currency VARCHAR(10) NULL,
+    receipt_language VARCHAR(20) NULL,
+    tax_rate_percent DOUBLE NULL,
+    tax_amount INT NULL,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,0 +1,27 @@
+use tracing::debug;
+
+use crate::help::{env::AppEnv, err::AppErr};
+
+pub static ENV_DB_URL:&str = "DB_URL";
+pub static ENV_SERVER_PORT:&str = "SERVER_PORT";
+pub static ENV_SERVER_HOST:&str = "SERVER_HOST";
+
+pub const ENV_ACCOUNT_API_TOKEN: &str = "ACCOUNT_API_TOKEN";
+
+pub fn validate_env_state() -> Result<(), AppErr> {
+    let r:String = AppEnv::get(ENV_DB_URL)?;
+    debug!("ENV_DB_URL: {}", r);
+    let r:i32 = AppEnv::get(ENV_SERVER_PORT)?;
+    debug!("ENV_SERVER_PORT: {}", r);
+    let r:String = AppEnv::get(ENV_SERVER_HOST)?;
+    debug!("ENV_SERVER_HOST: {}", r);
+    let r: String = AppEnv::get(ENV_ACCOUNT_API_TOKEN)?;
+    tracing::trace!("ENV_ACCOUNT_API_TOKEN: {ENV_ACCOUNT_API_TOKEN}");
+    Ok(())
+}
+
+pub fn get_host() -> Result<String, AppErr> {
+    let host: String = AppEnv::get_default(ENV_SERVER_HOST, "0.0.0.0:5001".to_string());
+    let port: i32 =  AppEnv::get(ENV_SERVER_PORT)?;
+    Ok(format!("{host}:{port}"))
+}
