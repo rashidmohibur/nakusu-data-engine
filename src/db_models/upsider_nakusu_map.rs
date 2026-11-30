@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-
-use serde::Serialize;
+use nakusu_common::upsider_nakusu_map::group;
+pub use nakusu_common::UpsiderNakusuMap;
 use sqlx::MySqlPool;
 
 use crate::{
@@ -8,13 +7,6 @@ use crate::{
     help::err::AppErr,
     nakusu_table, upsider_table,
 };
-
-#[derive(Debug, Clone, Serialize)]
-pub struct UpsiderNakusuMap {
-    #[serde(flatten)]
-    pub upsider: Upsider,
-    pub nakusus: Vec<Nakusu>,
-}
 
 pub struct UpsiderNakusuMapRepo<'a> {
     pool: &'a MySqlPool,
@@ -79,26 +71,6 @@ impl<'a> UpsiderNakusuMapRepo<'a> {
 
         Ok(group(upsiders, nakusus))
     }
-}
-
-/// Empty settlement IDs never match, so blank rows aren't cross-linked.
-fn group(upsiders: Vec<Upsider>, nakusus: Vec<Nakusu>) -> Vec<UpsiderNakusuMap> {
-    let mut by_settlement: HashMap<String, Vec<Nakusu>> = HashMap::new();
-    for n in nakusus {
-        by_settlement.entry(n.settlement_id.clone()).or_default().push(n);
-    }
-
-    upsiders
-        .into_iter()
-        .map(|upsider| {
-            let nakusus = if upsider.settlement_id.is_empty() {
-                Vec::new()
-            } else {
-                by_settlement.get(&upsider.settlement_id).cloned().unwrap_or_default()
-            };
-            UpsiderNakusuMap { upsider, nakusus }
-        })
-        .collect()
 }
 
 #[cfg(test)]

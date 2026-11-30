@@ -1,88 +1,12 @@
-use serde::{Deserialize, Serialize};
-use sqlx::{mysql::MySqlArguments, query::Query, FromRow, MySql, MySqlPool};
-use crate::{help::err::AppErr, db_models::crud::CrudRepository, models::tax_rate_type::TaxRateType};
+use sqlx::{mysql::MySqlArguments, query::Query, MySql, MySqlPool};
+use crate::{help::err::AppErr, db_models::crud::CrudRepository};
+pub use nakusu_common::{ProcessStatus, TaxRateType, Upsider};
 
 #[macro_export]
 macro_rules! upsider_table {
     () => {
         "tbl_upsider"
     };
-}
-
-/// Processing state of an Upsider row, stored in `upsider.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ProcessStatus {
-    /// Never processed (or processed before but not yet written back).
-    #[default]
-    Unprocessed,
-    /// Processed by the batch pipeline (or applied from 個別実行).
-    Processed,
-    /// Was PROCESSED, then its data or images changed. Needs re-processing.
-    Modified,
-}
-
-impl ProcessStatus {
-    /// Value stored in the `process_status` column.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Unprocessed => "UNPROCESSED",
-            Self::Processed => "PROCESSED",
-            Self::Modified => "MODIFIED",
-        }
-    }
-}
-
-impl TryFrom<String> for ProcessStatus {
-    type Error = AppErr;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        [Self::Unprocessed, Self::Processed, Self::Modified]
-            .into_iter()
-            .find(|status| status.as_str() == value)
-            .ok_or_else(|| AppErr::new(format!("Invalid Upsider process status: {value:?}")))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct Upsider {
-    #[sqlx(try_from = "u64")]
-    pub upsider_id: usize,
-    pub project_id: i32,
-    #[sqlx(try_from = "u32")]
-    pub row_index: usize,
-    pub transaction_date: String,
-    pub merchant: String,
-    pub settlement_id: String,
-    pub url: String,
-    pub withdrawal_amount: Option<i32>,
-    pub deposit_amount: Option<i32>,
-    pub currency: String,
-    pub foreign_currency_amount: Option<f64>,
-    pub exchange_rate: Option<f64>,
-    pub card_name: String,
-    pub group_name: String,
-    pub cardholder_name: String,
-    pub debit_account: String,
-    pub debit_tax_class: String,
-    pub credit_account: String,
-    pub credit_tax_class: String,
-    pub application_id: String,
-    pub application_status: String,
-    pub memo: String,
-    pub remarks: String,
-    pub receipt_count: Option<i32>,
-    pub foreign_fee_incl_tax: Option<f64>,
-    pub foreign_fee_tax_rate: Option<TaxRateType>,
-    pub registered_business_name: Option<String>,
-    pub registration_number: Option<String>,
-    pub registration_check_result: Option<bool>,
-    #[sqlx(json)]
-    pub receipt_file_names: Vec<String>,
-    #[sqlx(rename = "process_status", try_from = "String")]
-    pub status: ProcessStatus,
-    pub locked: bool,
-    pub is_deleted: bool,
 }
 
 macro_rules! upsider_data_assignments {
@@ -298,8 +222,8 @@ pub(crate) mod tests {
             credit_tax_class: String::new(),
             application_id: String::new(),
             application_status: String::new(),
-            memo: String::new(),
-            remarks: String::new(),
+            memo: None,
+            remarks: None,
             receipt_count: Some(2),
             foreign_fee_incl_tax: None,
             foreign_fee_tax_rate: None,

@@ -1,100 +1,16 @@
 use std::path::Path;
 
-use chrono::NaiveDate;
-use serde::{Deserialize, Serialize};
-use sqlx::{mysql::MySqlArguments, query::Query, FromRow, MySql, MySqlPool};
+use serde::Deserialize;
+use sqlx::{mysql::MySqlArguments, query::Query, MySql, MySqlPool};
 
-use crate::{
-    db_models::crud::CrudRepository,
-    help::err::AppErr,
-    models::{record_type::RecordType, tax_rate_type::TaxRateType},
-};
+use crate::{db_models::crud::CrudRepository, help::err::AppErr};
+pub use nakusu_common::{Nakusu, RecordType, TaxRateType};
 
 #[macro_export]
 macro_rules! nakusu_table {
     () => {
         "tbl_nakusu"
     };
-}
-
-/// Missing fields fall back to defaults, so adding a column never breaks old JSON files.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, FromRow)]
-pub struct Nakusu {
-    #[sqlx(try_from = "u64")]
-    pub nakusu_id: usize,
-    pub row_index: i32,
-    pub email: String,
-    pub cardholder_name: String,
-    pub settlement_id: String,
-    #[serde(default, with = "optional_date")]
-    pub transaction_date: Option<NaiveDate>,
-    pub merchant: String,
-    pub url: String,
-    pub withdrawal_amount: Option<i32>,
-    pub group_name: String,
-    pub sub_department: Option<String>,
-    pub summary: String,
-    pub account: String,
-    pub approval_number: String,
-    #[sqlx(try_from = "String")]
-    pub tax_rate: TaxRateType,
-    pub registration_number: String,
-    pub memo: String,
-    pub image_src: String,
-    pub category: String,
-    #[sqlx(try_from = "String")]
-    pub record_type: RecordType,
-    pub user_name: String,
-    pub sub_account: String,
-    pub is_prepaid: bool,
-    #[serde(default, with = "optional_date")]
-    pub use_date: Option<NaiveDate>,
-    /*
-        airfare: '航空券',
-        house_rent: '家賃',
-        rail: '鉄道',
-        lodging: '宿泊',
-        event_ticket: 'イベント',
-        subscription: 'サブスクリプション',
-        insurance: '保険',
-        training: '研修',
-    */
-    pub service_type: Option<String>,
-    pub currency: Option<String>,
-    pub receipt_language: Option<String>,
-    pub tax_rate_percent: Option<f64>,
-    pub tax_amount: Option<i32>,
-    /// Managed by `delete`; insert/update never write it.
-    #[serde(default)]
-    pub is_deleted: bool,
-}
-
-mod optional_date {
-    use chrono::NaiveDate;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
-
-    pub fn serialize<S>(date: &Option<NaiveDate>, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        date.map(|date| date.format("%Y-%m-%d").to_string())
-            .serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<NaiveDate>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = Option::<String>::deserialize(deserializer)?;
-        value
-            .filter(|value| !value.is_empty())
-            .map(|value| {
-                NaiveDate::parse_from_str(&value, "%Y-%m-%d")
-                    .or_else(|_| NaiveDate::parse_from_str(&value, "%Y/%m/%d"))
-                    .map_err(D::Error::custom)
-            })
-            .transpose()
-    }
 }
 
 macro_rules! nakusu_data_assignments {
@@ -234,6 +150,7 @@ impl CrudRepository for NakusuRepo<'_> {
 #[cfg(test)]
 mod repo_tests {
     use super::*;
+    use chrono::NaiveDate;
     use sqlx::mysql::MySqlPoolOptions;
 
     /// Requires a MySQL with `sql/ds.sql` applied:
@@ -304,70 +221,6 @@ mod repo_tests {
         assert!(repo.fetch_optional(id).await.unwrap().is_none());
         assert!(!repo.fetch_all().await.unwrap().iter().any(|r| r.nakusu_id == row.nakusu_id));
     }
-
-    #[cfg(test)]
-    mod date_serde_tests {
-        use super::*;
-
-        #[test]
-        fn reads_legacy_date_strings_and_empty_values() {
-            #[derive(Deserialize)]
-            struct DateField {
-                #[serde(default, with = "optional_date")]
-                transaction_date: Option<NaiveDate>,
-            }
-
-            assert_eq!(
-                serde_json::from_str::<DateField>(r#"{"transaction_date":"2026/10/31"}"#)
-                    .unwrap()
-                    .transaction_date,
-                Some(NaiveDate::from_ymd_opt(2026, 10, 31).unwrap())
-            );
-            assert_eq!(
-                serde_json::from_str::<DateField>(r#"{"transaction_date":""}"#)
-                    .unwrap()
-                    .transaction_date,
-                None
-            );
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct RateSplit {
-    pub rate: i32,
-    pub amount: i32,
-}
-
-/// Splits a tax-included total into (base, tax). The tax is floored (切り捨て)
-/// and the base is the remainder: tax = floor(|total| × rate / (100 + rate)),
-/// base = total − tax (sign kept for refunds).
-/// e.g. 550 @10% → (500, 50); 1000 @10% → (910, 90).
-pub fn split_tax_included(total: i32, rate_percent: f64) -> (i32, i32) {
-    if rate_percent <= 0.0 {
-        return (total, 0);
-    }
-    let abs_tax = ((total.unsigned_abs() as f64) * rate_percent / (100.0 + rate_percent) + 1e-9)
-        .floor() as i32;
-    let tax = if total < 0 { -abs_tax } else { abs_tax };
-    (total - tax, tax)
-}
-
-#[cfg(test)]
-mod tax_split_tests {
-    use super::split_tax_included;
-
-    #[test]
-    fn examples() {
-        assert_eq!(split_tax_included(550, 10.0), (500, 50));
-        assert_eq!(split_tax_included(540, 8.0), (500, 40));
-        assert_eq!(split_tax_included(1000, 0.0), (1000, 0));
-        assert_eq!(split_tax_included(-550, 10.0), (-500, -50));
-        assert_eq!(split_tax_included(1000, 10.0), (910, 90));
-        assert_eq!(split_tax_included(1000, 8.0), (926, 74));
-        assert_eq!(split_tax_included(-1000, 10.0), (-910, -90));
-    }
 }
 
 fn default_category() -> String {
@@ -397,24 +250,4 @@ pub fn is_json_path(p: &str) -> bool {
         .extension()
         .map(|e| e.eq_ignore_ascii_case("json"))
         .unwrap_or(false)
-}
-
-impl Nakusu {
-
-    fn get_first_number(txt: &str) -> Option<i32> {
-        let r = txt.split("_").next().unwrap_or("0");
-        r.parse().ok()
-    }
-
-    pub fn get_department_code(&self) -> Option<i32> {
-        Self::get_first_number(&self.group_name)
-    }
-
-    pub fn get_account_title_code(&self) -> Option<i32> {
-        Self::get_first_number(&self.account)
-    }
-
-    pub fn get_sub_account_code(&self) -> Option<i32> {
-        Self::get_first_number(&self.sub_account)
-    }
 }

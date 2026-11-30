@@ -8,6 +8,11 @@ pub static ENV_SERVER_HOST:&str = "SERVER_HOST";
 
 pub const ENV_ACCOUNT_API_TOKEN: &str = "ACCOUNT_API_TOKEN";
 
+pub const ENV_AWS_REGION: &str = "AWS_REGION";
+pub const ENV_BUCKET_PATH: &str = "BUCKET_PATH";
+pub const ENV_AWS_ACCESS_KEY_ID: &str = "AWS_ACCESS_KEY_ID";
+pub const ENV_AWS_SECRET_ACCESS_KEY: &str = "AWS_SECRET_ACCESS_KEY";
+
 pub fn validate_env_state() -> Result<(), AppErr> {
     let r:String = AppEnv::get(ENV_DB_URL)?;
     debug!("ENV_DB_URL: {}", r);
@@ -15,7 +20,7 @@ pub fn validate_env_state() -> Result<(), AppErr> {
     debug!("ENV_SERVER_PORT: {}", r);
     let r:String = AppEnv::get(ENV_SERVER_HOST)?;
     debug!("ENV_SERVER_HOST: {}", r);
-    let r: String = AppEnv::get(ENV_ACCOUNT_API_TOKEN)?;
+    let _: String = AppEnv::get(ENV_ACCOUNT_API_TOKEN)?;
     tracing::trace!("ENV_ACCOUNT_API_TOKEN: {ENV_ACCOUNT_API_TOKEN}");
     Ok(())
 }

@@ -1,7 +1,6 @@
 mod ctrls;
 mod help;
 mod db_models;
-mod models;
 
 use std::sync::Arc;
 use axum::Router;

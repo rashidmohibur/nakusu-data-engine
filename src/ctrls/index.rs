@@ -40,7 +40,12 @@ pub fn route(route: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
     .route("/", get(index))
     .route("/health", get(health))
     .nest("/accounting/upsider", super::upsider::route())
-    .nest("/account", super::upsider_nakusu_map::route())
+    .nest(
+        "/account",
+        super::upsider_nakusu_map::route()
+            .merge(super::project::route())
+            .merge(super::s3_account::route()),
+    )
     // Last so it also wraps the 404 fallback and every nested router.
     .layer(middleware::from_fn(json_errors))
     // Outermost, so the logged status is what the client actually receives.

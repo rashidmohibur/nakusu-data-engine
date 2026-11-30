@@ -18,6 +18,8 @@ CREATE TABLE tbl_project (
     project_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     project_name VARCHAR(200) NOT NULL DEFAULT '',
     target_month VARCHAR(16) NOT NULL DEFAULT '',
+    project_directory VARCHAR(16) NOT NULL,
+    project_close_date DATE DEFAULT NULL,
     is_test_project BOOLEAN NOT NULL DEFAULT FALSE,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
