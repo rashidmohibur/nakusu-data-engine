@@ -2,10 +2,10 @@
 
 # Builder and runtime must share a Debian release, or the binary needs a newer glibc than runtime has.
 FROM lukemathwalker/cargo-chef:latest-rust-1-bookworm AS chef
-# Shared structs crate (Cargo path dep `../nakusu-common`), passed in as a named build context:
-#   docker build --build-context nakusu-common=../nakusu-common -t nakusu-data-engine .
-COPY --from=nakusu-common Cargo.toml /nakusu-common/Cargo.toml
-COPY --from=nakusu-common src /nakusu-common/src
+# Shared structs crate (Cargo path dep `../rust-common` resolves to /rust-common from WORKDIR /app), passed in as a named build context:
+#   docker build --build-context nakusu-common=../rust-common -t nakusu-data-engine .
+COPY --from=nakusu-common Cargo.toml /rust-common/Cargo.toml
+COPY --from=nakusu-common src /rust-common/src
 WORKDIR /app
 
 FROM chef AS planner

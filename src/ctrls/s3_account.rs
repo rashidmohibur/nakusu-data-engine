@@ -7,6 +7,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+use nakusu_common::s3_file::{StoredFile, FileList, ListQuery};
 use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
 use tracing::debug;
@@ -14,7 +15,7 @@ use tracing::debug;
 use crate::{
     db_models::project::ProjectRepo,
     help::{
-        auth::{AccountTokenPolicy, RouterAuthExt},
+        auth::{AccountantsTokenPolicy, RouterAuthExt},
         env::AppEnv,
         err::AppErr,
         names::{
@@ -133,7 +134,7 @@ struct Uploaded {
 }
 
 /// multipart/form-data with text fields `project_id`, `directory` and file field `file`.
-async fn upload(
+async fn s3_file_upload(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<Uploaded>), AppErr> {
@@ -227,29 +228,10 @@ async fn project_directory(state: &AppState, project_id: i32) -> Result<String, 
         .project_directory)
 }
 
-#[derive(Deserialize)]
-struct ListQuery {
-    project_id: i32,
-    directory: String,
-}
 
-#[derive(Serialize)]
-struct StoredFile {
-    file_name: String,
-    key: String,
-    size: i64,
-    last_modified: Option<String>,
-}
-
-#[derive(Serialize)]
-struct FileList {
-    project_id: i32,
-    directory: String,
-    files: Vec<StoredFile>,
-}
 
 /// `GET /account/s3/list?project_id=1&directory=receipts`: every file in that directory.
-async fn list(
+async fn s3_file_list(
     State(state): State<Arc<AppState>>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<FileList>, AppErr> {
@@ -317,7 +299,7 @@ struct Deleted {
 
 /// `POST /account/s3/delete` with JSON
 /// `{"project_id": 1, "directory": "receipts", "file_name": "a.pdf"}`.
-async fn delete(
+async fn s3_file_delete(
     State(state): State<Arc<AppState>>,
     Json(req): Json<DeleteFile>,
 ) -> Result<Json<Deleted>, AppErr> {
@@ -369,11 +351,11 @@ async fn delete(
 
 pub fn route() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/s3/upload", post(upload))
-        .route("/s3/list", get(list))
-        .route("/s3/delete", post(delete))
+        .route("/s3/upload", post(s3_file_upload))
+        .route("/s3/list", get(s3_file_list))
+        .route("/s3/delete", post(s3_file_delete))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .with_policy::<AccountTokenPolicy>()
+        .with_policy::<AccountantsTokenPolicy>()
 }
 
 #[cfg(test)]

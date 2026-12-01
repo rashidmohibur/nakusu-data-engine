@@ -9,7 +9,7 @@ use axum::{
 use nakusu_common::{ProjectDetailsResponse, project::{Project, ProjectData}};
 use serde::Serialize;
 
-use crate::{db_models::{project::ProjectRepo, upsider_nakusu_map::UpsiderNakusuMapRepo}, help::{auth::{AccountTokenPolicy, RouterAuthExt}, err::AppErr, state::AppState}};
+use crate::{db_models::{project::ProjectRepo, upsider_nakusu_map::UpsiderNakusuMapRepo}, help::{auth::{AccountantsTokenPolicy, RouterAuthExt}, err::AppErr, state::AppState}};
 
 
 #[derive(Serialize)]
@@ -50,7 +50,7 @@ fn project_not_found() -> AppErr {
     AppErr::with_http_status("Project not found", 404)
 }
 
-async fn list(State(state): State<Arc<AppState>>) -> Result<Json<Vec<Project>>, AppErr> {
+async fn project_list(State(state): State<Arc<AppState>>) -> Result<Json<Vec<Project>>, AppErr> {
     let projects = ProjectRepo::new(state.pool().await?).fetch_all().await?;
     Ok(Json(projects))
 }
@@ -58,7 +58,7 @@ async fn list(State(state): State<Arc<AppState>>) -> Result<Json<Vec<Project>>, 
 
 
 /// Project fields, its `status`, and every Upsider of the project with its matched Nakusus.
-async fn details(
+async fn project_details(
     State(state): State<Arc<AppState>>,
     Path(project_id): Path<i32>,
 ) -> Result<Json<ProjectDetailsResponse>, AppErr> {
@@ -77,7 +77,7 @@ async fn details(
     }))
 }
 
-async fn create(
+async fn project_create(
     State(state): State<Arc<AppState>>,
     Json(project): Json<ProjectData>,
 ) -> Result<(StatusCode, Json<ProjectId>), AppErr> {
@@ -88,7 +88,7 @@ async fn create(
     Ok((StatusCode::CREATED, Json(ProjectId { project_id })))
 }
 
-async fn update(
+async fn project_update(
     State(state): State<Arc<AppState>>,
     Path(project_id): Path<i32>,
     Json(project): Json<ProjectData>,
@@ -104,7 +104,7 @@ async fn update(
     Ok(Json(ProjectId { project_id }))
 }
 
-async fn delete(
+async fn project_remove(
     State(state): State<Arc<AppState>>,
     Path(project_id): Path<i32>,
 ) -> Result<Json<ProjectId>, AppErr> {
@@ -122,12 +122,12 @@ async fn delete(
 /// POST and PUT accept `project_close_date` as `YYYY-MM-DD`, `null`, or omitted.
 pub fn route() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/project/create", post(create))
-        .route("/project/list", get(list))
-        .route("/project/details/{project_id}", get(details))
-        .route("/project/update/{project_id}", post(update))
-        .route("/project/delete/{project_id}", post(delete))
-        .with_policy::<AccountTokenPolicy>()
+        .route("/project/list", get(project_list))
+        .route("/project/details/{project_id}", get(project_details))
+        .route("/project/create", post(project_create))
+        .route("/project/update/{project_id}", post(project_update))
+        .route("/project/delete/{project_id}", post(project_remove))
+        .with_policy::<AccountantsTokenPolicy>()
 }
 
 #[cfg(test)]

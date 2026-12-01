@@ -10,7 +10,7 @@ use serde::Deserialize;
 use crate::{
     db_models::upsider_nakusu_map::{UpsiderNakusuMap, UpsiderNakusuMapRepo},
     help::{
-        auth::{AccountTokenPolicy, RouterAuthExt},
+        auth::{AccountantsTokenPolicy, RouterAuthExt},
         err::AppErr,
         state::AppState,
     },
@@ -40,5 +40,5 @@ async fn map(
 pub fn route() -> Router<Arc<AppState>> {
     Router::new()
         .route("/map", get(map))
-        .with_policy::<AccountTokenPolicy>()
+        .with_policy::<AccountantsTokenPolicy>()
 }

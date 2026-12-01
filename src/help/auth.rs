@@ -170,9 +170,9 @@ impl TokenPolicy for UsersPolicy {
 
 /// Shared-secret check for `/account`: the bearer token must equal
 /// `ACCOUNT_API_TOKEN`. Fails closed if the variable is unset or empty.
-pub struct AccountTokenPolicy;
+pub struct AccountantsTokenPolicy;
 
-impl TokenPolicy for AccountTokenPolicy {
+impl TokenPolicy for AccountantsTokenPolicy {
     fn validate(token: &str) -> Result<BearerClaims, AuthError> {
         let expected = std::env::var(ENV_ACCOUNT_API_TOKEN).unwrap_or_default();
         if expected.is_empty() {
@@ -240,7 +240,7 @@ mod tests {
         let app = || {
             Router::new()
                 .route("/map", get(|| async { "ok" }))
-                .with_policy::<AccountTokenPolicy>()
+                .with_policy::<AccountantsTokenPolicy>()
         };
         // Only this test touches ACCOUNT_API_TOKEN.
         unsafe { std::env::remove_var(ENV_ACCOUNT_API_TOKEN) };
