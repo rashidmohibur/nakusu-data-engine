@@ -7,8 +7,8 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use nakusu_common::s3_file::{StoredFile, FileList, ListQuery};
-use serde::{Deserialize, Serialize};
+use nakusu_common::s3_file::{DeleteFile, FileList, ListQuery, StoredFile};
+use serde::{Serialize};
 use tokio::sync::OnceCell;
 use tracing::debug;
 
@@ -281,13 +281,6 @@ async fn s3_file_list(
         directory,
         files,
     }))
-}
-
-#[derive(Deserialize)]
-struct DeleteFile {
-    project_id: i32,
-    directory: String,
-    file_name: String,
 }
 
 #[derive(Serialize)]
