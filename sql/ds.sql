@@ -97,3 +97,27 @@ CREATE TABLE tbl_nakusu (
     tax_amount INT NULL,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS tbl_email;
+CREATE TABLE tbl_email (
+    employee_id_auto INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    employee_id VARCHAR(20) DEFAULT NULL,
+    `name` VARCHAR(200) NOT NULL DEFAULT '' UNIQUE,
+    `email` VARCHAR(200) NOT NULL DEFAULT '',
+    department VARCHAR(3000) NOT NULL,
+    is_stopped BOOLEAN NOT NULL DEFAULT FALSE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS tbl_merchant_expense_rules;
+CREATE TABLE tbl_merchant_expense_rules (
+  merchant_id INTEGER AUTO_INCREMENT PRIMARY KEY NOT NULL,
+  shop_name VARCHAR(255) NOT NULL UNIQUE,
+  tax_rate ENUM('8%', '10%', '0%') DEFAULT NULL,
+  account_name VARCHAR(255) NOT NULL,
+  credit_sub_account_name VARCHAR(255) DEFAULT NULL,
+  cash_sub_account_name VARCHAR(255) DEFAULT NULL,
+  is_stopped BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_account_name (account_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

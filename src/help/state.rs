@@ -27,10 +27,12 @@ impl AppState {
             .get_or_try_init(|| async {
                 let options = db_url
                     .parse::<MySqlConnectOptions>()?
-                    // sqlx otherwise sends `SET time_zone='+00:00', NAMES 'utf8mb4'` on connect;
-                    // MySQL's own settings (see sql/ds.sql) decide instead.
+                    // sqlx otherwise sends `SET time_zone='+00:00'` on connect;
+                    // MySQL's own settings (see sql/ds.sql) decide the time zone instead.
                     .timezone(None)
-                    .set_names(false);
+                    // Fixed client/connection/result charset, independent of server defaults.
+                    .charset("utf8mb4")
+                    .collation("utf8mb4_unicode_ci");
                 MySqlPool::connect_with(options).await
             })
             .await?)
