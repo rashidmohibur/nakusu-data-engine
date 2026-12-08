@@ -6,11 +6,11 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use nakusu_common::{MerchantExpenseRule, TaxRateType};
+use nakusu_common::{MerchantExpenseRule};
 use serde::Serialize;
 
 use crate::{
-    db_models::merchant_expense_rules::MerchantExpenseRuleRepo,
+    db_models::expense_rules::MerchantExpenseRuleRepo,
     help::{
         auth::{AccountantsTokenPolicy, RouterAuthExt},
         err::AppErr,
@@ -33,11 +33,12 @@ fn validate_id(id: i32) -> Result<(), AppErr> {
 }
 
 fn validate_rule(rule: &MerchantExpenseRule) -> Result<(), AppErr> {
-    match rule.tax {
-        Some(TaxRateType::Unknown) | None => {
-            Err(AppErr::with_http_status("tax must be 8%, 10% or 0%", 400))
-        }
-        Some(_) => Ok(()),
+    if rule.shop_name.trim().is_empty() {
+        Err(AppErr::new("Shop Name must not be empty"))
+    } else if rule.tax_rate.is_none() && rule.account_name.is_none() {
+        Err(AppErr::new("Either tax rate or account name have to be available"))
+    } else {
+        Ok(())
     }
 }
 

@@ -141,7 +141,7 @@ mod tests {
 
     #[tokio::test]
     async fn project_routes_require_account_authentication() {
-        let app = crate::ctrls::index::route(Router::new()).with_state(Arc::new(AppState::new()));
+        let app = crate::ctrls::index_api::route(Router::new()).with_state(Arc::new(AppState::new()));
         for (method, path) in [
             (Method::GET, "/account/project/list"),
             (Method::GET, "/account/project/details/1"),

@@ -49,7 +49,7 @@ fn bind_rule_data<'q>(
 ) -> Query<'q, MySql, MySqlArguments> {
     query
         .bind(&rule.shop_name)
-        .bind(rule.tax.as_ref().map(TaxRateType::as_str))
+        .bind(rule.tax_rate.as_ref().map(TaxRateType::as_str))
         .bind(&rule.account_name)
         .bind(&rule.credit_sub_account_name)
         .bind(&rule.cash_sub_account_name)

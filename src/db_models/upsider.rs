@@ -1,6 +1,6 @@
 use sqlx::{mysql::MySqlArguments, query::Query, MySql, MySqlPool};
 use crate::{help::err::AppErr, db_models::crud::CrudRepository};
-pub use nakusu_common::{ProcessStatus, TaxRateType, Upsider};
+pub use nakusu_common::{TaxRateType, Upsider};
 
 #[macro_export]
 macro_rules! upsider_table {

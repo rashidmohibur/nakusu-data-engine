@@ -410,7 +410,7 @@ mod tests {
             ("POST", "/account/s3/delete"),
         ] {
             let app =
-                crate::ctrls::index::route(Router::new()).with_state(Arc::new(AppState::new()));
+                crate::ctrls::index_api::route(Router::new()).with_state(Arc::new(AppState::new()));
             let request = Request::builder()
                 .method(method)
                 .uri(uri)

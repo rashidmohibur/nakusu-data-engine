@@ -113,7 +113,7 @@ CREATE TABLE tbl_merchant_expense_rules (
   merchant_id INTEGER AUTO_INCREMENT PRIMARY KEY NOT NULL,
   shop_name VARCHAR(255) NOT NULL UNIQUE,
   tax_rate ENUM('8%', '10%', '0%') DEFAULT NULL,
-  account_name VARCHAR(255) NOT NULL,
+  account_name VARCHAR(255) DEFAULT NULL,
   credit_sub_account_name VARCHAR(255) DEFAULT NULL,
   cash_sub_account_name VARCHAR(255) DEFAULT NULL,
   is_stopped BOOLEAN NOT NULL DEFAULT FALSE,
@@ -121,3 +121,35 @@ CREATE TABLE tbl_merchant_expense_rules (
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_account_name (account_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS tbl_accounts;
+CREATE TABLE tbl_accounts (
+  account_id  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  code        VARCHAR(16)     NOT NULL UNIQUE,
+  name        VARCHAR(128)    NOT NULL,
+  cost_bucket ENUM('COGS', 'SGA', '') NULL DEFAULT NULL,
+  description TEXT            NOT NULL,
+  priority    INT             NOT NULL DEFAULT 50,
+  created_at  TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_cost_bucket (cost_bucket),
+  KEY idx_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+DROP TABLE IF EXISTS tbl_sub_accounts;
+CREATE TABLE tbl_sub_accounts (
+  sub_account_id BIGINT UNSIGNED     NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  account_id     BIGINT UNSIGNED     NOT NULL,
+  side           ENUM('CASH', 'CREDIT') NOT NULL,
+  code           VARCHAR(16)         NOT NULL,
+  name           VARCHAR(128)        NOT NULL,
+  description    TEXT                NOT NULL,
+  priority       INT                 NOT NULL DEFAULT 50,
+  created_at     TIMESTAMP           NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at     TIMESTAMP           NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_account_side_subcode (account_id, side, code),
+  CONSTRAINT fk_sub_accounts_account
+    FOREIGN KEY (account_id) REFERENCES tbl_accounts (account_id)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

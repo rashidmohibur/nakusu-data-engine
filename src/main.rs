@@ -20,7 +20,7 @@ async fn main() -> Result<(), AppErr> {
         .init();
     validate_env_state()?;
     let state = Arc::new(AppState::new());
-    let app = ctrls::index::route(Router::new());
+    let app = ctrls::index_api::route(Router::new());
     let app = app.with_state(state);
     let host= get_host()?;
     let listener = tokio::net::TcpListener::bind(&host)
