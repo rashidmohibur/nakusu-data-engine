@@ -62,7 +62,6 @@ impl IntoResponse for AppErr {
     fn into_response(self) -> Response {
         let status = self.status();
         let msg = if status.is_server_error() {
-            tracing::error!("{}", self.msg);
             "Internal server error".to_string()
         } else {
             self.msg

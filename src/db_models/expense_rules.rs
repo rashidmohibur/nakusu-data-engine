@@ -15,7 +15,7 @@ macro_rules!  table_name {
 macro_rules! data_assignments {
     () => {
         "SET shop_name = ?, tax_rate = ?, account_name = ?, credit_sub_account_name = ?,
-              cash_sub_account_name = ?, is_stopped = ?"
+              cash_sub_account_name = ?, is_deleted = ?"
     };
 }
 
@@ -35,7 +35,7 @@ macro_rules! select {
     () => {
         concat!(
             "SELECT merchant_id, shop_name, tax_rate, account_name,
-                    credit_sub_account_name, cash_sub_account_name, is_stopped
+                    credit_sub_account_name, cash_sub_account_name, is_deleted
              FROM "
             , table_name!(),
             " "
@@ -53,21 +53,21 @@ fn bind_rule_data<'q>(
         .bind(&rule.account_name)
         .bind(&rule.credit_sub_account_name)
         .bind(&rule.cash_sub_account_name)
-        .bind(rule.is_stopped)
+        .bind(rule.is_deleted)
 }
 
-pub struct MerchantExpenseRuleRepo<'a> {
+pub struct ShopExpenseRuleRepo<'a> {
     pool: &'a MySqlPool,
 }
 
-impl<'a> MerchantExpenseRuleRepo<'a> {
+impl<'a> ShopExpenseRuleRepo<'a> {
     pub fn new(pool: &'a MySqlPool) -> Self {
         Self { pool }
     }
 
     pub async fn fetch_all(&self) -> Result<Vec<MerchantExpenseRule>, AppErr> {
         Ok(sqlx::query_as(concat!(
-            select!(), " WHERE is_stopped = FALSE
+            select!(), " WHERE is_deleted = FALSE
              ORDER BY shop_name")
         )
         .fetch_all(self.pool)
@@ -92,7 +92,7 @@ impl<'a> MerchantExpenseRuleRepo<'a> {
 
     pub async fn update(&self, id: i32, rule: &MerchantExpenseRule) -> Result<bool, AppErr> {
         let query = sqlx::query(concat!(
-            update!(), " WHERE merchant_id = ? AND is_stopped = FALSE",
+            update!(), " WHERE merchant_id = ? AND is_deleted = FALSE",
         ));
         let result = bind_rule_data(query, rule)
             .bind(id)
@@ -103,7 +103,7 @@ impl<'a> MerchantExpenseRuleRepo<'a> {
 
     pub async fn delete(&self, id: i32) -> Result<bool, AppErr> {
         let result = sqlx::query(concat!(
-            "UPDATE ", table_name!(), " SET is_stopped = TRUE WHERE merchant_id = ?",
+            "UPDATE ", table_name!(), " SET is_deleted = TRUE WHERE merchant_id = ?",
         ))
         .bind(id)
         .execute(self.pool)

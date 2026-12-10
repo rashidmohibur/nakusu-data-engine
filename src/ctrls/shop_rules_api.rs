@@ -10,7 +10,7 @@ use nakusu_common::{MerchantExpenseRule};
 use serde::Serialize;
 
 use crate::{
-    db_models::expense_rules::MerchantExpenseRuleRepo,
+    db_models::expense_rules::ShopExpenseRuleRepo,
     help::{
         auth::{AccountantsTokenPolicy, RouterAuthExt},
         err::AppErr,
@@ -49,7 +49,7 @@ fn rule_not_found() -> AppErr {
 async fn rule_list(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<MerchantExpenseRule>>, AppErr> {
-    let rules = MerchantExpenseRuleRepo::new(state.pool().await?)
+    let rules = ShopExpenseRuleRepo::new(state.pool().await?)
         .fetch_all()
         .await?;
     Ok(Json(rules))
@@ -60,7 +60,7 @@ async fn rule_details(
     Path(merchant_id): Path<i32>,
 ) -> Result<Json<MerchantExpenseRule>, AppErr> {
     validate_id(merchant_id)?;
-    let rule = MerchantExpenseRuleRepo::new(state.pool().await?)
+    let rule = ShopExpenseRuleRepo::new(state.pool().await?)
         .fetch_by_id(merchant_id)
         .await?
         .ok_or_else(rule_not_found)?;
@@ -72,7 +72,7 @@ async fn rule_create(
     Json(rule): Json<MerchantExpenseRule>,
 ) -> Result<(StatusCode, Json<MerchantId>), AppErr> {
     validate_rule(&rule)?;
-    let merchant_id = MerchantExpenseRuleRepo::new(state.pool().await?)
+    let merchant_id = ShopExpenseRuleRepo::new(state.pool().await?)
         .insert(&rule)
         .await?;
     Ok((StatusCode::CREATED, Json(MerchantId { merchant_id })))
@@ -85,7 +85,7 @@ async fn rule_update(
 ) -> Result<Json<MerchantId>, AppErr> {
     validate_id(merchant_id)?;
     validate_rule(&rule)?;
-    if !MerchantExpenseRuleRepo::new(state.pool().await?)
+    if !ShopExpenseRuleRepo::new(state.pool().await?)
         .update(merchant_id, &rule)
         .await?
     {
@@ -99,7 +99,7 @@ async fn rule_remove(
     Path(merchant_id): Path<i32>,
 ) -> Result<Json<MerchantId>, AppErr> {
     validate_id(merchant_id)?;
-    if !MerchantExpenseRuleRepo::new(state.pool().await?)
+    if !ShopExpenseRuleRepo::new(state.pool().await?)
         .delete(merchant_id)
         .await?
     {

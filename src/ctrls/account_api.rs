@@ -6,115 +6,214 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use nakusu_common::{MerchantExpenseRule};
+use nakusu_common::{Accounts, SubAccounts, account::AccountDetails};
 use serde::Serialize;
 
 use crate::{
-    db_models::merchant_expense_rules::MerchantExpenseRuleRepo,
-    help::{
-        auth::{AccountantsTokenPolicy, RouterAuthExt},
-        err::AppErr,
-        state::AppState,
+    db_models::{accounts::AccountRepo, acount_details::{fetch_account_details_by_id, fetch_all_account_details}, sub_accounts::SubAccountRepo}, help::{
+        auth::{AccountantsTokenPolicy, RouterAuthExt}, err::AppErr, state::{self, AppState},
     },
 };
 
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct MerchantId {
-    merchant_id: i32,
+struct AccountId {
+    account_id: i32,
 }
 
 fn validate_id(id: i32) -> Result<(), AppErr> {
     if id <= 0 {
-        return Err(AppErr::with_http_status("Invalid merchant_id", 400));
+        return Err(AppErr::with_http_status("Invalid employee_id_auto", 400));
     }
     Ok(())
 }
 
-fn validate_rule(rule: &MerchantExpenseRule) -> Result<(), AppErr> {
-    if rule.shop_name.trim().is_empty() {
-        Err(AppErr::new("Shop Name must not be empty"))
-    } else if rule.tax_rate.is_none() && rule.account_name.is_none() {
-        Err(AppErr::new("Either tax rate or account name have to be available"))
+ 
+fn validate_account(ad: &mut Accounts, for_update: bool) -> Result<(), AppErr> {
+    if for_update && ad.account_id.unwrap_or(-1) <= 0 {
+        return Err(AppErr::with_http_status("Invalid account_id", 400));
     } else {
-        Ok(())
+        ad.account_id = None;
     }
+
+    let name = ad.name.trim();
+    if name.is_empty() {
+        return Err(AppErr::with_http_status("Invalid account name", 400));
+    } else {
+        ad.name = name.to_string();
+    }
+    let code = ad.code.trim();
+    if !code.is_empty() && code.chars().all(|c| c.is_ascii_digit()) {
+        ad.code = code.to_string();
+    } else {
+        return Err(AppErr::with_http_status("Invalid account code must have to be number", 400));
+    }
+
+    let description = ad.description.trim();
+    if description.is_empty() {
+        return Err(AppErr::with_http_status("Invalid account name", 400));
+    } else {
+        ad.description = description.to_string();
+    }
+    if !for_update {
+        ad.is_deleted = false;
+    }
+    Ok(())
 }
 
-fn rule_not_found() -> AppErr {
-    AppErr::with_http_status("Merchant expense rule not found", 404)
+fn validate_sub_account(ad: &mut SubAccounts, for_update: bool) -> Result<(), AppErr> {
+    if for_update && ad.sub_account_id.unwrap_or(0) < 0 { // just to make sure we are not getting -1
+        return Err(AppErr::with_http_status("Invalid sub_account_id", 400));
+    } else {
+        ad.sub_account_id = None;
+    }
+
+    if for_update && ad.account_id<= 0 {
+        return Err(AppErr::with_http_status("Invalid account_id", 400));
+    }
+    let name = ad.name.trim();
+    if name.is_empty() {
+        return Err(AppErr::with_http_status("Invalid sub account name", 400));
+    } else {
+        ad.name = name.to_string();
+    }
+    let code = ad.code.trim();
+    if !code.is_empty() && code.chars().all(|c| c.is_ascii_digit()) {
+        ad.code = code.to_string();
+    } else {
+        return Err(AppErr::with_http_status("Invalid sub account code must have to be number", 400));
+    }
+
+    let description = ad.description.trim();
+    if description.is_empty() {
+        return Err(AppErr::with_http_status("Invalid sub account name", 400));
+    } else {
+        ad.description = description.to_string();
+    }
+    if !for_update {
+        ad.is_deleted = false;
+    }
+    Ok(())
 }
 
-async fn rule_list(
+fn validate_and_sanitize(ad: &mut AccountDetails, for_update: bool) -> Result<(), AppErr> {
+    validate_account(&mut ad.account, for_update)?;
+    for sa in &mut ad.cash {
+        validate_sub_account(sa, for_update)?;
+    }
+    for sa in &mut ad.credit {
+        validate_sub_account(sa, for_update)?;
+    }
+    Ok(())
+}
+
+async fn accounts_list(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<MerchantExpenseRule>>, AppErr> {
-    let rules = MerchantExpenseRuleRepo::new(state.pool().await?)
-        .fetch_all()
-        .await?;
+) -> Result<Json<Vec<AccountDetails>>, AppErr> {
+    let rules = fetch_all_account_details(state.pool().await?).await?;
     Ok(Json(rules))
 }
 
-async fn rule_details(
+async fn account_details(
     State(state): State<Arc<AppState>>,
-    Path(merchant_id): Path<i32>,
-) -> Result<Json<MerchantExpenseRule>, AppErr> {
-    validate_id(merchant_id)?;
-    let rule = MerchantExpenseRuleRepo::new(state.pool().await?)
-        .fetch_by_id(merchant_id)
+    Path(account_id): Path<i32>,
+) -> Result<Json<AccountDetails>, AppErr> {
+    tracing::error!("{}: {}", file!(), line!());
+    validate_id(account_id)?;
+    tracing::error!("{}: {}", file!(), line!());
+    let rule = fetch_account_details_by_id(state.pool().await?, account_id)
         .await?
-        .ok_or_else(rule_not_found)?;
+        .ok_or_else(|| AppErr::with_http_status("Account not found", 404))?;
+    tracing::error!("{}: {}", file!(), line!());
     Ok(Json(rule))
 }
 
-async fn rule_create(
+
+async fn account_create(
     State(state): State<Arc<AppState>>,
-    Json(rule): Json<MerchantExpenseRule>,
-) -> Result<(StatusCode, Json<MerchantId>), AppErr> {
-    validate_rule(&rule)?;
-    let merchant_id = MerchantExpenseRuleRepo::new(state.pool().await?)
-        .insert(&rule)
-        .await?;
-    Ok((StatusCode::CREATED, Json(MerchantId { merchant_id })))
+    Json(rule): Json<AccountDetails>,
+) -> Result<Json<Vec<AccountDetails>>, AppErr> {
+    let mut rule = rule;
+    rule.account.priority = 50;
+    validate_and_sanitize(&mut rule, false)?;
+    // Complete the account Details Regsitration
+    // The whole registration must success only if all the registration is successfull. 
+    let pool = state.pool.get().ok_or(AppErr::new("Not initialized"))?;
+    let mut tx = pool.begin().await?;
+    let account_id = AccountRepo::insert_tx(&mut tx, &rule.account).await?;
+    for cash in &mut rule.cash {
+        cash.account_id = account_id;
+        SubAccountRepo::insert(&mut tx, cash).await?;
+    }
+
+    for credit in &mut rule.credit {
+        credit.account_id = account_id;
+        SubAccountRepo::insert(&mut tx, credit).await?;
+    }
+    tx.commit().await?;
+    accounts_list(State(state)).await
 }
 
-async fn rule_update(
+async fn account_update(
     State(state): State<Arc<AppState>>,
-    Path(merchant_id): Path<i32>,
-    Json(rule): Json<MerchantExpenseRule>,
-) -> Result<Json<MerchantId>, AppErr> {
-    validate_id(merchant_id)?;
-    validate_rule(&rule)?;
-    if !MerchantExpenseRuleRepo::new(state.pool().await?)
-        .update(merchant_id, &rule)
-        .await?
-    {
-        return Err(rule_not_found());
+    Json(rule): Json<AccountDetails>,
+) -> Result<Json<Vec<AccountDetails>>, AppErr> {
+    let mut rule = rule;
+    validate_and_sanitize(&mut rule, true)?;
+    // Complete the account Details Regsitration
+    // The whole registration must success only if all the registration is successfull. 
+    let pool = state.pool.get().ok_or(AppErr::new("Not initialized"))?;
+    let mut tx = pool.begin().await?;
+    AccountRepo::update_tx(&mut tx, &rule.account).await?;
+    for cash in &mut rule.cash {
+        if cash.is_deleted {
+            SubAccountRepo::delete(&mut tx, cash.sub_account_id.unwrap_or(-1)).await?;
+        } else if cash.sub_account_id.is_none() {
+            SubAccountRepo::insert(&mut tx, cash).await?;
+        } else {
+            // just update 
+            SubAccountRepo::update(&mut tx, cash).await?;
+        }
     }
-    Ok(Json(MerchantId { merchant_id }))
+
+    for credit in &mut rule.credit {
+        if credit.is_deleted {
+            SubAccountRepo::delete(&mut tx, credit.sub_account_id.unwrap_or(-1)).await?;
+        } else if credit.sub_account_id.is_none() {
+            SubAccountRepo::insert(&mut tx, credit).await?;
+        } else {
+            // just update 
+            SubAccountRepo::update(&mut tx, credit).await?;
+        }
+    }
+    tx.commit().await?;
+    accounts_list(State(state)).await
 }
 
-async fn rule_remove(
+async fn account_remove(
     State(state): State<Arc<AppState>>,
-    Path(merchant_id): Path<i32>,
-) -> Result<Json<MerchantId>, AppErr> {
-    validate_id(merchant_id)?;
-    if !MerchantExpenseRuleRepo::new(state.pool().await?)
-        .delete(merchant_id)
-        .await?
-    {
-        return Err(rule_not_found());
-    }
-    Ok(Json(MerchantId { merchant_id }))
+    Path(account_id): Path<i32>,
+) -> Result<Json<Vec<AccountDetails>>, AppErr> {
+    // Complete the account Details Regsitration
+    // The whole registration must success only if all the registration is successfull. 
+    let pool = state.pool.get().ok_or(AppErr::new("Not initialized"))?;
+    let tx = pool.begin().await?;
+    let repo_account = AccountRepo::new(pool);
+    let reposub_account = SubAccountRepo::new(pool);
+    repo_account.delete(account_id).await?;
+    reposub_account.delete_by_account_id(account_id).await?;
+    tx.commit().await?;
+    accounts_list(State(state)).await
 }
 
 /// Lists non-deleted merchant expense rules and supports create, replace, and soft delete.
 pub fn route() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/merchant-rules/list", get(rule_list))
-        .route("/merchant-rules/details/{merchant_id}", get(rule_details))
-        .route("/merchant-rules/create", post(rule_create))
-        .route("/merchant-rules/update/{merchant_id}", post(rule_update))
-        .route("/merchant-rules/delete/{merchant_id}", post(rule_remove))
+        .route("/account/list", get(accounts_list))
+        .route("/account/details/{account_id}", get(account_details))
+        .route("/account/create", post(account_create))
+        .route("/account/update/", post(account_update))
+        .route("/account/delete/{account_id}", post(account_remove))
         .with_policy::<AccountantsTokenPolicy>()
 }

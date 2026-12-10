@@ -63,11 +63,6 @@ impl<'a> EmailRepo<'a> {
     }
 
     pub async fn fetch_all(&self) -> Result<Vec<EmailName>, AppErr> {
-        tracing::error!(concat!(
-            select!(), " WHERE is_stopped = FALSE
-             ORDER BY department, name"));
-
-
         Ok(sqlx::query_as(concat!(
             select!(), " WHERE is_stopped = FALSE
              ORDER BY department, name")

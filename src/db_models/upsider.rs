@@ -197,7 +197,8 @@ impl CrudRepository for UpsiderRepo<'_> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use sqlx::mysql::MySqlPoolOptions;
+    use nakusu_common::ProcessStatus;
+use sqlx::mysql::MySqlPoolOptions;
 
     pub(crate) fn sample(id: u64) -> Upsider {
         Upsider {

@@ -27,11 +27,6 @@ async fn log_request(req: Request, next: Next) -> Response {
     let uri = req.uri().clone();
     let started = Instant::now();
     let res = next.run(req).await;
-    debug!(
-        "{method} {uri} -> {} ({:.2?})",
-        res.status().as_u16(),
-        started.elapsed()
-    );
     res
 }
 
@@ -41,12 +36,13 @@ pub fn route(route: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
     .route("/health", get(health))
     .nest("/accounting/upsider", super::upsider_api::route())
     .nest(
-        "/account",
+        "/accounting",
         super::upsider_nakusu_map_api::route()
             .merge(super::project_api::route())
             .merge(super::s3_account_api::route())
             .merge(super::mail_api::route())
-            .merge(super::expense_rules_api::route()),
+            .merge(super::shop_rules_api::route())
+            .merge(super::account_api::route()),
     )
     // Last so it also wraps the 404 fallback and every nested router.
     .layer(middleware::from_fn(json_errors))
