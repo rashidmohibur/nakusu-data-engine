@@ -3,24 +3,15 @@ use std::sync::Arc;
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::StatusCode,
     routing::{get, post},
 };
 use nakusu_common::{Accounts, SubAccounts, account::AccountDetails};
-use serde::Serialize;
 
 use crate::{
     db_models::{accounts::AccountRepo, acount_details::{fetch_account_details_by_id, fetch_all_account_details}, sub_accounts::SubAccountRepo}, help::{
         auth::{AccountantsTokenPolicy, RouterAuthExt}, err::AppErr, state::{self, AppState},
     },
 };
-
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AccountId {
-    account_id: i32,
-}
 
 fn validate_id(id: i32) -> Result<(), AppErr> {
     if id <= 0 {
@@ -33,7 +24,8 @@ fn validate_id(id: i32) -> Result<(), AppErr> {
 fn validate_account(ad: &mut Accounts, for_update: bool) -> Result<(), AppErr> {
     if for_update && ad.account_id.unwrap_or(-1) <= 0 {
         return Err(AppErr::with_http_status("Invalid account_id", 400));
-    } else {
+    }
+    if !for_update {
         ad.account_id = None;
     }
 
@@ -65,7 +57,8 @@ fn validate_account(ad: &mut Accounts, for_update: bool) -> Result<(), AppErr> {
 fn validate_sub_account(ad: &mut SubAccounts, for_update: bool) -> Result<(), AppErr> {
     if for_update && ad.sub_account_id.unwrap_or(0) < 0 { // just to make sure we are not getting -1
         return Err(AppErr::with_http_status("Invalid sub_account_id", 400));
-    } else {
+    }
+    if !for_update || ad.sub_account_id == Some(0) {
         ad.sub_account_id = None;
     }
 
@@ -119,13 +112,10 @@ async fn account_details(
     State(state): State<Arc<AppState>>,
     Path(account_id): Path<i32>,
 ) -> Result<Json<AccountDetails>, AppErr> {
-    tracing::error!("{}: {}", file!(), line!());
     validate_id(account_id)?;
-    tracing::error!("{}: {}", file!(), line!());
     let rule = fetch_account_details_by_id(state.pool().await?, account_id)
         .await?
         .ok_or_else(|| AppErr::with_http_status("Account not found", 404))?;
-    tracing::error!("{}: {}", file!(), line!());
     Ok(Json(rule))
 }
 
@@ -167,26 +157,41 @@ async fn account_update(
     let mut tx = pool.begin().await?;
     AccountRepo::update_tx(&mut tx, &rule.account).await?;
     for cash in &mut rule.cash {
+        tracing::error!("{}:{}", file!(), line!());
         if cash.is_deleted {
+            tracing::error!("{}:{}", file!(), line!());
             SubAccountRepo::delete(&mut tx, cash.sub_account_id.unwrap_or(-1)).await?;
+            tracing::error!("{}:{}", file!(), line!());
         } else if cash.sub_account_id.is_none() {
+            tracing::error!("{}:{}", file!(), line!());
             SubAccountRepo::insert(&mut tx, cash).await?;
+            tracing::error!("{}:{}", file!(), line!());
         } else {
             // just update 
+            tracing::error!("{}:{}", file!(), line!());
             SubAccountRepo::update(&mut tx, cash).await?;
+            tracing::error!("{}:{}", file!(), line!());
         }
     }
-
+    tracing::error!("{}:{}", file!(), line!());
     for credit in &mut rule.credit {
+        tracing::error!("{}:{}", file!(), line!());
         if credit.is_deleted {
+            tracing::error!("{}:{}", file!(), line!());
             SubAccountRepo::delete(&mut tx, credit.sub_account_id.unwrap_or(-1)).await?;
+            tracing::error!("{}:{}", file!(), line!());
         } else if credit.sub_account_id.is_none() {
+            tracing::error!("{}:{}", file!(), line!());
             SubAccountRepo::insert(&mut tx, credit).await?;
+            tracing::error!("{}:{}", file!(), line!());
         } else {
             // just update 
+            tracing::error!("{}:{}", file!(), line!());
             SubAccountRepo::update(&mut tx, credit).await?;
+            tracing::error!("{}:{}", file!(), line!());
         }
     }
+    tracing::error!("{}:{}", file!(), line!());
     tx.commit().await?;
     accounts_list(State(state)).await
 }
@@ -213,7 +218,115 @@ pub fn route() -> Router<Arc<AppState>> {
         .route("/account/list", get(accounts_list))
         .route("/account/details/{account_id}", get(account_details))
         .route("/account/create", post(account_create))
-        .route("/account/update/", post(account_update))
+        .route("/account/update", post(account_update))
         .route("/account/delete/{account_id}", post(account_remove))
         .with_policy::<AccountantsTokenPolicy>()
+}
+
+#[cfg(test)]
+mod tests {
+    use nakusu_common::account::{AccontSide, CostBucket};
+    use axum::response::IntoResponse;
+    use sqlx::MySqlPool;
+
+    use super::*;
+
+    /// Requires a test MySQL with `sql/ds.sql` applied and `TEST_DB_URL` set.
+    #[tokio::test]
+    #[ignore]
+    async fn inserts_sub_account_and_updates_it_by_id() {
+        let pool = MySqlPool::connect(&std::env::var("TEST_DB_URL").unwrap())
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        let mut account = Accounts {
+            account_id: None,
+            code: "998700".into(),
+            name: "Test account".into(),
+            cost_bucket: CostBucket::COGS,
+            description: "Test account description".into(),
+            priority: 50,
+            is_deleted: false,
+            created_at: None,
+            updated_at: None,
+        };
+        let account_id = AccountRepo::insert_tx(&mut tx, &account).await.unwrap();
+        let mut sub_account = SubAccounts {
+            sub_account_id: None,
+            account_id,
+            code: "318".into(),
+            name: "Original name".into(),
+            side: AccontSide::CREDIT,
+            description: "Test sub-account description".into(),
+            priority: 31,
+            is_deleted: false,
+            created_at: None,
+            updated_at: None,
+        };
+        validate_sub_account(&mut sub_account, true).unwrap();
+        assert!(sub_account.sub_account_id.is_none());
+        let id = SubAccountRepo::insert(&mut tx, &sub_account).await.unwrap();
+        assert!(id > 0);
+
+        let saved: (u64, String, String, String) = sqlx::query_as(
+            "SELECT account_id, CAST(side AS CHAR), code, name FROM tbl_sub_accounts WHERE sub_account_id = ?",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(
+            saved,
+            (u64::try_from(account_id).unwrap(), "CREDIT".into(), "318".into(), "Original name".into()),
+        );
+
+        account.account_id = Some(account_id);
+        sub_account.sub_account_id = Some(id);
+        sub_account.name = "Updated name".into();
+        validate_account(&mut account, true).unwrap();
+        validate_sub_account(&mut sub_account, true).unwrap();
+        assert_eq!(account.account_id, Some(account_id));
+        assert_eq!(sub_account.sub_account_id, Some(id));
+        assert!(SubAccountRepo::update(&mut tx, &sub_account).await.unwrap());
+        let name: String = sqlx::query_scalar(
+            "SELECT name FROM tbl_sub_accounts WHERE sub_account_id = ?",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(name, "Updated name");
+
+        sub_account.sub_account_id = None;
+        sub_account.name = "Upserted name".into();
+        let upserted_id = SubAccountRepo::insert(&mut tx, &sub_account).await.unwrap();
+        assert_eq!(upserted_id, id);
+        assert_eq!(SubAccountRepo::insert(&mut tx, &sub_account).await.unwrap(), id);
+        let (count, name): (i64, String) = sqlx::query_as(
+            "SELECT COUNT(*), MAX(name) FROM tbl_sub_accounts WHERE account_id = ?",
+        )
+        .bind(account_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!((count, name), (1, "Upserted name".into()));
+
+        assert!(SubAccountRepo::delete(&mut tx, id).await.unwrap());
+        sub_account.sub_account_id = None;
+        sub_account.code = "319".into();
+        let other_id = SubAccountRepo::insert(&mut tx, &sub_account).await.unwrap();
+        assert_ne!(other_id, id);
+        sub_account.sub_account_id = Some(other_id);
+        sub_account.code = "318".into();
+        assert!(SubAccountRepo::update(&mut tx, &sub_account).await.unwrap());
+
+        sub_account.sub_account_id = None;
+        sub_account.code = "320".into();
+        let third_id = SubAccountRepo::insert(&mut tx, &sub_account).await.unwrap();
+        sub_account.sub_account_id = Some(third_id);
+        sub_account.code = "318".into();
+        let err = SubAccountRepo::update(&mut tx, &sub_account).await.unwrap_err();
+        assert_eq!(err.into_response().status(), axum::http::StatusCode::CONFLICT);
+        tx.rollback().await.unwrap();
+    }
 }

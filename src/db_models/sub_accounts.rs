@@ -14,13 +14,24 @@ macro_rules!  sub_account_table_name {
 
 macro_rules! data_assignments {
     () => {
-        "SET sub_account_id = ?, account_id = ?, side = ?, code = ?, name = ?, description = ?, priority = ?, is_deleted = ? "
+        "SET account_id = ?, side = ?, code = ?, name = ?, description = ?, priority = ?, is_deleted = ?"
     };
 }
 
+// Upsert on uq_account_side_subcode (account_id, side, code, active_key), so only an active
+// row with the same code is updated. LAST_INSERT_ID(expr) makes last_insert_id() return
+// the existing row's id when the row is updated instead of inserted.
 macro_rules! insert {
     () => {
-        concat!("INSERT INTO ", sub_account_table_name!(), " ", data_assignments!())
+        concat!(
+            "INSERT INTO ", sub_account_table_name!(), " ", data_assignments!(),
+            " AS new ON DUPLICATE KEY UPDATE
+                sub_account_id = LAST_INSERT_ID(sub_account_id),
+                name = new.name,
+                description = new.description,
+                priority = new.priority,
+                is_deleted = new.is_deleted"
+        )
     };
 }
 
@@ -60,9 +71,9 @@ fn bind_sub_account_data<'q>(
 ) -> Query<'q, MySql, MySqlArguments> {
     query
         .bind(&sub_account.account_id)
-        .bind(&sub_account.name)
-        .bind(&sub_account.code)
         .bind(&sub_account.side)
+        .bind(&sub_account.code)
+        .bind(&sub_account.name)
         .bind(&sub_account.description)
         .bind(&sub_account.priority)
         .bind(&sub_account.is_deleted)
@@ -88,7 +99,6 @@ impl<'a> SubAccountRepo<'a> {
         Ok(result.rows_affected() != 0)
     }
 
-    // The `*_tx` variants run on the given connection (e.g. `&mut tx`) so they join its transaction.
     pub async fn insert(conn: &mut MySqlConnection, sub_account: &SubAccounts) -> Result<i32, AppErr> {
         let query = sqlx::query(insert!());
         let result = bind_sub_account_data(query, sub_account).execute(&mut *conn).await?;

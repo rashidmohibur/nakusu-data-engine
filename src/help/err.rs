@@ -62,6 +62,7 @@ impl IntoResponse for AppErr {
     fn into_response(self) -> Response {
         let status = self.status();
         let msg = if status.is_server_error() {
+            tracing::error!(status = status.as_u16(), "{}", self.msg);
             "Internal server error".to_string()
         } else {
             self.msg
@@ -108,6 +109,11 @@ pub async fn json_errors(req: Request, next: Next) -> Response {
 
 impl From<sqlx::Error> for AppErr {
     fn from(value: sqlx::Error) -> Self {
+        if let sqlx::Error::Database(db) = &value
+            && db.is_unique_violation()
+        {
+            return Self::with_http_status(format!("[DB ERROR]: {}", db.message()), 409);
+        }
         Self::new(format!("[DB ERROR]: {value}"))
     }
 }

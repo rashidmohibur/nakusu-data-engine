@@ -147,9 +147,11 @@ CREATE TABLE tbl_sub_accounts (
   description    TEXT                NOT NULL,
   priority       INT                 NOT NULL DEFAULT 50,
   is_deleted  BOOLEAN DEFAULT FALSE,
+  -- NULL for deleted rows so the unique key only applies to active sub-accounts.
+  active_key     TINYINT AS (IF(is_deleted = FALSE, 1, NULL)) VIRTUAL,
   created_at     TIMESTAMP           NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at     TIMESTAMP           NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_account_side_subcode (account_id, side, code),
+  UNIQUE KEY uq_account_side_subcode (account_id, side, code, active_key),
   CONSTRAINT fk_sub_accounts_account
     FOREIGN KEY (account_id) REFERENCES tbl_accounts (account_id)
     ON DELETE CASCADE
