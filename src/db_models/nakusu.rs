@@ -15,7 +15,7 @@ macro_rules! nakusu_table {
 
 macro_rules! nakusu_data_assignments {
     () => {
-        "row_index = ?, email = ?, cardholder_name = ?, settlement_id = ?,
+        "project_id = ?, row_index = ?, email = ?, cardholder_name = ?, settlement_id = ?,
         transaction_date = ?, merchant = ?, url = ?, withdrawal_amount = ?,
         group_name = ?, sub_department = ?, summary = ?, account = ?, approval_number = ?,
         tax_rate = ?, registration_number = ?, memo = ?, image_src = ?,
@@ -30,6 +30,7 @@ fn bind_nakusu_data<'q>(
     n: &'q Nakusu,
 ) -> Query<'q, MySql, MySqlArguments> {
     query
+        .bind(n.project_id)
         .bind(n.row_index)
         .bind(&n.email)
         .bind(&n.cardholder_name)

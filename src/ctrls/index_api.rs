@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use std::time::Instant;
-
 use axum::{
     extract::{Request, State},
     middleware::{self, Next},
@@ -9,7 +7,6 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use tracing::debug;
 use serde_json::{json, Value};
 
 use crate::help::{err::json_errors, state::AppState};
@@ -23,18 +20,13 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
 
 /// Logs every request with its final status, including 401/404/405 rejections.
 async fn log_request(req: Request, next: Next) -> Response {
-    let method = req.method().clone();
-    let uri = req.uri().clone();
-    let started = Instant::now();
-    let res = next.run(req).await;
-    res
+    next.run(req).await
 }
 
 pub fn route(route: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
     route
     .route("/", get(index))
     .route("/health", get(health))
-    .nest("/accounting/upsider", super::upsider_api::route())
     .nest(
         "/accounting",
         super::upsider_nakusu_map_api::route()
@@ -42,7 +34,8 @@ pub fn route(route: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
             .merge(super::s3_account_api::route())
             .merge(super::mail_api::route())
             .merge(super::shop_rules_api::route())
-            .merge(super::account_api::route()),
+            .merge(super::account_api::route())
+            .merge(super::upsider_api::route()),
     )
     // Last so it also wraps the 404 fallback and every nested router.
     .layer(middleware::from_fn(json_errors))

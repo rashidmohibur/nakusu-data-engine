@@ -21,7 +21,6 @@ struct MapQuery {
     project_id: i32,
 }
 
-/// `GET /account/map?project_id=...`
 async fn map(
     State(state): State<Arc<AppState>>,
     Query(query): Query<MapQuery>,

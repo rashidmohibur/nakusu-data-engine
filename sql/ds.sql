@@ -59,14 +59,14 @@ CREATE TABLE tbl_upsider (
     process_status ENUM('UNPROCESSED', 'PROCESSED', 'MODIFIED') NOT NULL DEFAULT 'UNPROCESSED',
     locked BOOLEAN NOT NULL DEFAULT FALSE,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    KEY ix_upsider_project_id (project_id),
-    -- Natural key; CSV re-imports upsert on it (INSERT ... ON DUPLICATE KEY UPDATE).
-    UNIQUE KEY uk_upsider_date_settlement (transaction_date, settlement_id)
+    -- CSV re-imports upsert within a project. The leading column also indexes project lookups.
+    UNIQUE KEY uk_upsider_project_date_settlement (project_id, transaction_date, settlement_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 DROP TABLE IF EXISTS tbl_nakusu;
 CREATE TABLE tbl_nakusu (
     nakusu_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    project_id INT NOT NULL,
     row_index INT NOT NULL,
     email VARCHAR(200) NOT NULL DEFAULT '',
     cardholder_name VARCHAR(200) NOT NULL DEFAULT '',
@@ -95,7 +95,9 @@ CREATE TABLE tbl_nakusu (
     receipt_language VARCHAR(20) NULL,
     tax_rate_percent DOUBLE NULL,
     tax_amount INT NULL,
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Links to tbl_upsider on (project_id, settlement_id); also indexes project lookups.
+    KEY ix_nakusu_project_settlement (project_id, settlement_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 DROP TABLE IF EXISTS tbl_email;

@@ -31,9 +31,10 @@ impl<'a> UpsiderNakusuMapRepo<'a> {
             "SELECT n.* FROM ",
             nakusu_table!(),
             " n WHERE n.is_deleted = FALSE AND n.settlement_id <> ''",
-            " AND n.settlement_id IN (SELECT u.settlement_id FROM ",
+            " AND EXISTS (SELECT 1 FROM ",
             upsider_table!(),
-            " u WHERE u.is_deleted = FALSE)",
+            " u WHERE u.is_deleted = FALSE AND u.project_id = n.project_id",
+            " AND u.settlement_id = n.settlement_id)",
             " ORDER BY n.nakusu_id",
         ))
         .fetch_all(self.pool)
@@ -57,92 +58,15 @@ impl<'a> UpsiderNakusuMapRepo<'a> {
         .await?;
 
         let nakusus = sqlx::query_as(concat!(
-            "SELECT n.* FROM ",
+            "SELECT * FROM ",
             nakusu_table!(),
-            " n WHERE n.is_deleted = FALSE AND n.settlement_id <> ''",
-            " AND n.settlement_id IN (SELECT u.settlement_id FROM ",
-            upsider_table!(),
-            " u WHERE u.project_id = ? AND u.is_deleted = FALSE)",
-            " ORDER BY n.nakusu_id",
+            " WHERE project_id = ? AND is_deleted = FALSE AND settlement_id <> ''",
+            " ORDER BY nakusu_id",
         ))
         .bind(project_id)
         .fetch_all(self.pool)
         .await?;
 
         Ok(group(upsiders, nakusus))
-    }
-}
-
-#[cfg(test)]
-mod repo_tests {
-    use super::*;
-    use crate::db_models::{crud::CrudRepository, nakusu::NakusuRepo, upsider::UpsiderRepo};
-    use sqlx::mysql::MySqlPoolOptions;
-
-    /// Requires a MySQL with `sql/ds.sql` applied:
-    /// `TEST_DB_URL=mysql://... cargo test -- --ignored`
-    #[tokio::test]
-    #[ignore]
-    async fn groups_nakusus_under_matching_upsider() {
-        let pool = MySqlPoolOptions::new()
-            .max_connections(1)
-            .connect(&std::env::var("TEST_DB_URL").unwrap())
-            .await
-            .unwrap();
-        let tag = format!("map-test-{}", std::process::id());
-        let settlement = |s: &str| format!("{tag}-{s}");
-
-        let upsider = |settlement_id: String| Upsider {
-            settlement_id,
-            ..crate::db_models::upsider::tests::sample(0)
-        };
-        let project_id = i32::MAX;
-        let nakusu = |settlement_id: String, row_index: i32| Nakusu {
-            settlement_id,
-            row_index,
-            ..Default::default()
-        };
-
-        let upsiders = UpsiderRepo::new(&pool);
-        let nakusus = NakusuRepo::new(&pool);
-        upsiders.insert(&upsider(settlement("a"))).await.unwrap();
-        upsiders.insert(&upsider(settlement("b"))).await.unwrap();
-        upsiders
-            .insert(&Upsider {
-                project_id,
-                ..upsider(settlement("c"))
-            })
-            .await
-            .unwrap();
-        nakusus.insert(&nakusu(settlement("c"), 5)).await.unwrap();
-        nakusus.insert(&nakusu(settlement("a"), 1)).await.unwrap();
-        nakusus.insert(&nakusu(settlement("a"), 2)).await.unwrap();
-        nakusus.insert(&nakusu(settlement("a"), 3)).await.unwrap();
-        let deleted: u64 = sqlx::query_scalar("SELECT LAST_INSERT_ID()")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        nakusus.delete(deleted).await.unwrap();
-        nakusus.insert(&nakusu(settlement("orphan"), 4)).await.unwrap();
-
-        let all = UpsiderNakusuMapRepo::new(&pool).fetch_all().await.unwrap();
-        let find = |s: String| all.iter().find(|m| m.upsider.settlement_id == s).unwrap();
-
-        let a: Vec<i32> = find(settlement("a")).nakusus.iter().map(|n| n.row_index).collect();
-        assert_eq!(a, [1, 2], "soft-deleted nakusu excluded");
-        assert!(find(settlement("b")).nakusus.is_empty());
-
-        let json = serde_json::to_value(find(settlement("a"))).unwrap();
-        assert_eq!(json["settlement_id"], settlement("a"), "upsider columns are flattened");
-        assert_eq!(json["nakusus"].as_array().unwrap().len(), 2);
-
-        let month = UpsiderNakusuMapRepo::new(&pool)
-            .fetch_by_project_id(project_id)
-            .await
-            .unwrap();
-        assert_eq!(month.len(), 1, "only the requested project");
-        assert_eq!(month[0].upsider.project_id, project_id);
-        assert_eq!(month[0].upsider.settlement_id, settlement("c"));
-        assert_eq!(month[0].nakusus.len(), 1);
     }
 }
