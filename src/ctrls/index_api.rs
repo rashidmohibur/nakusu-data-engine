@@ -35,7 +35,8 @@ pub fn route(route: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
             .merge(super::mail_api::route())
             .merge(super::shop_rules_api::route())
             .merge(super::account_api::route())
-            .merge(super::upsider_api::route()),
+            .merge(super::upsider_api::route())
+            .merge(super::nakusu_api::route()),
     )
     // Last so it also wraps the 404 fallback and every nested router.
     .layer(middleware::from_fn(json_errors))

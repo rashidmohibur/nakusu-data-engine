@@ -6,10 +6,11 @@ use axum::{
     routing::{get, post},
 };
 use nakusu_common::{Accounts, SubAccounts, account::AccountDetails};
+use tracing::error;
 
 use crate::{
     db_models::{accounts::AccountRepo, acount_details::{fetch_account_details_by_id, fetch_all_account_details}, sub_accounts::SubAccountRepo}, help::{
-        auth::{AccountantsTokenPolicy, RouterAuthExt}, err::AppErr, state::{self, AppState},
+        auth::{AccountantsTokenPolicy, RouterAuthExt}, err::AppErr, state::AppState,
     },
 };
 
@@ -104,7 +105,14 @@ fn validate_and_sanitize(ad: &mut AccountDetails, for_update: bool) -> Result<()
 async fn accounts_list(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<AccountDetails>>, AppErr> {
-    let rules = fetch_all_account_details(state.pool().await?).await?;
+    let rules = fetch_all_account_details(state.pool().await?).await;
+    let rules = match rules {
+        Ok(rules) => rules,
+        Err(e) => {
+            error!("Account list creation failed: {e}");
+            return Err(e);
+        }
+    };
     Ok(Json(rules))
 }
 
@@ -112,7 +120,13 @@ async fn account_details(
     State(state): State<Arc<AppState>>,
     Path(account_id): Path<i32>,
 ) -> Result<Json<AccountDetails>, AppErr> {
-    validate_id(account_id)?;
+    match validate_id(account_id) {
+        Ok(_) => {},
+        Err(e) => {
+            error!("Validation Error: {e}");
+            return Err(e);
+        }
+    };
     let rule = fetch_account_details_by_id(state.pool().await?, account_id)
         .await?
         .ok_or_else(|| AppErr::with_http_status("Account not found", 404))?;

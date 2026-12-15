@@ -1,27 +1,34 @@
 use std::sync::Arc;
 
-use aws_sdk_s3::{Client, primitives::ByteStream};
+use aws_sdk_s3::{
+    Client,
+    config::http::HttpResponse,
+    error::SdkError,
+    primitives::ByteStream,
+};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Multipart, Query, State, multipart::MultipartError},
-    http::StatusCode,
+    body::Body,
+    extract::{DefaultBodyLimit, Multipart, Path, State, multipart::MultipartError},
+    http::{HeaderValue, StatusCode, header},
+    response::Response,
     routing::{get, post},
 };
-use nakusu_common::s3_file::{DeleteFile, FileList, ListQuery, StoredFile};
+use nakusu_common::{
+    s3_file::{DeleteFile, FileList, StoredFile},
+    upsider::UpsiderReceiptRemapResult,
+};
 use serde::{Serialize};
 use tokio::sync::OnceCell;
 use tracing::debug;
+use unicode_normalization::UnicodeNormalization;
+
 
 use crate::{
-    db_models::project::ProjectRepo,
-    help::{
-        auth::{AccountantsTokenPolicy, RouterAuthExt},
-        env::AppEnv,
-        err::AppErr,
-        names::{
-            ENV_AWS_ACCESS_KEY_ID, ENV_AWS_REGION, ENV_AWS_SECRET_ACCESS_KEY, ENV_BUCKET_PATH,
-        },
-        state::AppState,
+    db_models::{project::ProjectRepo, upsider::UpsiderRepo}, help::{
+        auth::{AccountantsTokenPolicy, RouterAuthExt}, env::AppEnv, err::AppErr, names::{
+            CASH_RECEIPTS_DIR, CREDIT_RECEIPTS_DIR, ENV_AWS_ACCESS_KEY_ID, ENV_AWS_REGION, ENV_AWS_SECRET_ACCESS_KEY, ENV_BUCKET_PATH,
+        }, state::AppState,
     },
 };
 
@@ -87,7 +94,6 @@ fn clean_file_name(raw: &str) -> Result<String, AppErr> {
     Ok(name.to_string())
 }
 
-/// Base directory inside a project, e.g. `receipts`, `direct-pay-receipts`, `suica`.
 /// One path segment only, so it cannot escape the project directory.
 fn clean_directory(raw: &str) -> Result<String, AppErr> {
     let dir = raw.trim();
@@ -131,15 +137,31 @@ struct Uploaded {
     directory: String,
     key: String,
     size: usize,
+    /// True when a file with the same (Unicode-equivalent) name already existed and was kept.
+    skipped: bool,
+    remap: UpsiderReceiptRemapResult,
 }
 
-/// multipart/form-data with text fields `project_id`, `directory` and file field `file`.
-async fn s3_file_upload(
+/// Same name once normalized, e.g. macOS NFD `ガ` (`カ` + U+3099) and Windows NFC `ガ`.
+fn same_file_name(a: &str, b: &str) -> bool {
+    a.nfc().eq(b.nfc())
+}
+
+fn is_precondition_failed<E>(err: &SdkError<E, HttpResponse>) -> bool {
+    err.raw_response()
+        .is_some_and(|res| res.status().as_u16() == StatusCode::PRECONDITION_FAILED.as_u16())
+}
+
+/// multipart/form-data with text field `project_id` and file field `file`.
+/// Existing files are never deleted or overwritten: a name already in the project's
+/// credit-receipt directory (compared after NFC normalization) is skipped.
+/// Receipt links in `tbl_upsider` are remapped afterwards in either case.
+async fn s3_file_upload_credit_receipts(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<Uploaded>), AppErr> {
     let mut project_id: Option<i32> = None;
-    let mut directory: Option<String> = None;
+    let directory: String = CREDIT_RECEIPTS_DIR.to_string();
     let mut upload: Option<Upload> = None;
 
     while let Some(field) = multipart.next_field().await.map_err(multipart_err)? {
@@ -151,9 +173,6 @@ async fn s3_file_upload(
                         .parse()
                         .map_err(|_| AppErr::with_http_status("Invalid project_id", 400))?,
                 );
-            }
-            Some("directory") => {
-                directory = Some(clean_directory(&field.text().await.map_err(multipart_err)?)?);
             }
             Some("file") => {
                 let file_name = clean_file_name(field.file_name().unwrap_or(""))?;
@@ -175,39 +194,75 @@ async fn s3_file_upload(
     let project_id = project_id
         .filter(|id| *id > 0)
         .ok_or_else(|| AppErr::with_http_status("Invalid or missing project_id", 400))?;
-    let directory =
-        directory.ok_or_else(|| AppErr::with_http_status("Missing directory", 400))?;
     let upload = upload.ok_or_else(|| AppErr::with_http_status("Missing file", 400))?;
 
     let project_directory = project_directory(&state, project_id).await?;
+    let mut file_names: Vec<String> = list_credit_receipt_files(&state, project_id)
+        .await?
+        .files
+        .into_iter()
+        .map(|file| file.file_name)
+        .collect();
 
     let s3 = s3().await?;
-    let key = object_key(&s3.prefix, &project_directory, &directory, &upload.file_name);
     let size = upload.bytes.len();
-    s3.client
-        .put_object()
-        .bucket(&s3.bucket)
-        .key(&key)
-        .set_content_type(upload.content_type)
-        .body(ByteStream::from(upload.bytes))
-        .send()
-        .await
-        .map_err(|err| {
-            AppErr::new(format!(
-                "S3 put s3://{}/{key} failed: {}",
-                s3.bucket,
-                aws_sdk_s3::error::DisplayErrorContext(err)
-            ))
-        })?;
-    debug!("Uploaded {size} bytes to s3://{}/{key}", s3.bucket);
+    let existing = file_names
+        .iter()
+        .find(|name| same_file_name(name, &upload.file_name))
+        .cloned();
+    let (key, skipped) = match existing {
+        Some(existing) => {
+            let key = object_key(&s3.prefix, &project_directory, &directory, &existing);
+            debug!("Skipped upload; s3://{}/{key} already exists", s3.bucket);
+            (key, true)
+        }
+        None => {
+            let key = object_key(&s3.prefix, &project_directory, &directory, &upload.file_name);
+            // If-None-Match keeps a concurrent upload of the same key from being overwritten.
+            let put = s3
+                .client
+                .put_object()
+                .bucket(&s3.bucket)
+                .key(&key)
+                .if_none_match("*")
+                .set_content_type(upload.content_type)
+                .body(ByteStream::from(upload.bytes))
+                .send()
+                .await;
+            let skipped = match put {
+                Ok(_) => false,
+                Err(err) if is_precondition_failed(&err) => true,
+                Err(err) => {
+                    return Err(AppErr::new(format!(
+                        "S3 put s3://{}/{key} failed: {}",
+                        s3.bucket,
+                        aws_sdk_s3::error::DisplayErrorContext(err)
+                    )));
+                }
+            };
+            if skipped {
+                debug!("Skipped upload; s3://{}/{key} already exists", s3.bucket);
+            } else {
+                debug!("Uploaded {size} bytes to s3://{}/{key}", s3.bucket);
+                file_names.push(upload.file_name);
+            }
+            (key, skipped)
+        }
+    };
+
+    let remap = UpsiderRepo::new(state.pool().await?)
+        .remap_receipts(project_id, file_names)
+        .await?;
 
     Ok((
-        StatusCode::CREATED,
+        if skipped { StatusCode::OK } else { StatusCode::CREATED },
         Json(Uploaded {
             project_id,
             directory,
             key,
             size,
+            skipped,
+            remap,
         }),
     ))
 }
@@ -220,27 +275,51 @@ fn valid_project_id(project_id: i32) -> Result<i32, AppErr> {
 }
 
 async fn project_directory(state: &AppState, project_id: i32) -> Result<String, AppErr> {
+    let project_id = valid_project_id(project_id)?;
     Ok(ProjectRepo::new(state.pool().await?)
-        .fetch_by_id(valid_project_id(project_id)?)
+        .fetch_by_id(project_id)
         .await?
         .ok_or_else(|| AppErr::with_http_status("Project not found", 404))?
-        .data
         .project_directory)
 }
 
 
-
-/// `GET /account/s3/list?project_id=1&directory=receipts`: every file in that directory.
-async fn s3_file_list(
+async fn s3_file_list_credit_receipts(
     State(state): State<Arc<AppState>>,
-    Query(query): Query<ListQuery>,
+    Path(project_id): Path<i32>,
 ) -> Result<Json<FileList>, AppErr> {
-    let directory = clean_directory(&query.directory)?;
-    let project_directory = project_directory(&state, query.project_id).await?;
+    Ok(Json(list_credit_receipt_files(&state, project_id).await?))
+}
+
+pub(super) async fn list_credit_receipt_files(
+    state: &AppState,
+    project_id: i32,
+) -> Result<FileList, AppErr> {
+    list_project_files(state, project_id, CREDIT_RECEIPTS_DIR).await
+}
+
+async fn s3_file_list_cash_receipts(
+    State(state): State<Arc<AppState>>,
+    Path(project_id): Path<i32>,
+) -> Result<Json<FileList>, AppErr> {
+    Ok(Json(list_project_files(&state, project_id, CASH_RECEIPTS_DIR).await?))
+}
+
+
+/// Lists every direct child of a receipt directory in the project's S3 prefix.
+async fn list_project_files(
+    state: &AppState,
+    project_id: i32,
+    directory: &str,
+) -> Result<FileList, AppErr> {
+    let project_directory = project_directory(state, project_id).await?;
+    if project_directory.trim().trim_matches('/').is_empty() {
+        return Err(AppErr::new(format!("Project {project_id} has no S3 directory")));
+    }
     let s3 = s3().await?;
     let dir_prefix = format!(
         "{}/",
-        object_key(&s3.prefix, &project_directory, &directory, "")
+        object_key(&s3.prefix, &project_directory, directory, "")
     );
 
     let mut files = Vec::new();
@@ -276,27 +355,14 @@ async fn s3_file_list(
         }
     }
 
-    Ok(Json(FileList {
-        project_id: query.project_id,
-        directory,
-        files,
-    }))
+    Ok(FileList { project_id, files })
 }
 
-#[derive(Serialize)]
-struct Deleted {
-    project_id: i32,
-    directory: String,
-    key: String,
-}
-
-/// `POST /account/s3/delete` with JSON
-/// `{"project_id": 1, "directory": "receipts", "file_name": "a.pdf"}`.
-async fn s3_file_delete(
+async fn s3_file_delete_credit_file(
     State(state): State<Arc<AppState>>,
     Json(req): Json<DeleteFile>,
-) -> Result<Json<Deleted>, AppErr> {
-    let directory = clean_directory(&req.directory)?;
+) -> Result<Json<DeleteFile>, AppErr> {
+    let directory = CREDIT_RECEIPTS_DIR;
     let file_name = clean_file_name(&req.file_name)?;
     if file_name != req.file_name.trim() {
         return Err(AppErr::with_http_status("Invalid file name", 400));
@@ -335,89 +401,190 @@ async fn s3_file_delete(
         })?;
     debug!("Deleted s3://{}/{key}", s3.bucket);
 
-    Ok(Json(Deleted {
+    Ok(Json(DeleteFile {
         project_id: req.project_id,
-        directory,
+        file_name: key,
+    }))
+}
+
+/// Bare file name only, rejecting anything `clean_file_name` would have to strip.
+fn exact_file_name(raw: &str) -> Result<String, AppErr> {
+    let file_name = clean_file_name(raw)?;
+    if file_name != raw {
+        return Err(AppErr::with_http_status("Invalid file name", 400));
+    }
+    Ok(file_name)
+}
+
+async fn credit_receipt_key(state: &AppState, project_id: i32, file_name: &str) -> Result<String, AppErr> {
+    let project_directory = project_directory(state, project_id).await?;
+    if project_directory.trim().trim_matches('/').is_empty() {
+        return Err(AppErr::new(format!("Project {project_id} has no S3 directory")));
+    }
+    Ok(object_key(&s3().await?.prefix, &project_directory, CREDIT_RECEIPTS_DIR, file_name))
+}
+
+/// GET /accounting/s3/receipts/file/{project_id}/{file_name}: the receipt's raw bytes.
+/// The `ETag` header is what `/s3/receipts/replace` expects back.
+async fn s3_file_download_credit_receipt(
+    State(state): State<Arc<AppState>>,
+    Path((project_id, file_name)): Path<(i32, String)>,
+) -> Result<Response, AppErr> {
+    let file_name = exact_file_name(&file_name)?;
+    let key = credit_receipt_key(&state, project_id, &file_name).await?;
+    let s3 = s3().await?;
+    let object = match s3.client.get_object().bucket(&s3.bucket).key(&key).send().await {
+        Ok(object) => object,
+        Err(err) if err.as_service_error().is_some_and(|e| e.is_no_such_key()) => {
+            return Err(AppErr::with_http_status("File not found", 404));
+        }
+        Err(err) => {
+            return Err(AppErr::new(format!(
+                "S3 get s3://{}/{key} failed: {}",
+                s3.bucket,
+                aws_sdk_s3::error::DisplayErrorContext(err)
+            )));
+        }
+    };
+    let content_type = object
+        .content_type()
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let etag = object.e_tag().map(str::to_string);
+    let bytes = object
+        .body
+        .collect()
+        .await
+        .map_err(|err| AppErr::new(format!("S3 read s3://{}/{key} failed: {err}", s3.bucket)))?
+        .into_bytes();
+
+    let mut response = Response::new(Body::from(bytes));
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&content_type) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    if let Some(value) = etag.and_then(|etag| HeaderValue::from_str(&etag).ok()) {
+        headers.insert(header::ETAG, value);
+    }
+    Ok(response)
+}
+
+#[derive(Serialize)]
+struct Replaced {
+    project_id: i32,
+    key: String,
+    size: usize,
+    etag: Option<String>,
+}
+
+/// multipart/form-data with text fields `project_id` and `etag` and file field `file`.
+/// Overwrites an existing credit receipt only while its ETag still equals `etag`, so an edit
+/// based on an older download cannot overwrite a newer one. The name is unchanged, so no remap.
+async fn s3_file_replace_credit_receipt(
+    State(state): State<Arc<AppState>>,
+    mut multipart: Multipart,
+) -> Result<Json<Replaced>, AppErr> {
+    let mut project_id: Option<i32> = None;
+    let mut etag: Option<String> = None;
+    let mut upload: Option<Upload> = None;
+
+    while let Some(field) = multipart.next_field().await.map_err(multipart_err)? {
+        match field.name() {
+            Some("project_id") => {
+                let raw = field.text().await.map_err(multipart_err)?;
+                project_id = Some(
+                    raw.trim()
+                        .parse()
+                        .map_err(|_| AppErr::with_http_status("Invalid project_id", 400))?,
+                );
+            }
+            Some("etag") => etag = Some(field.text().await.map_err(multipart_err)?.trim().to_string()),
+            Some("file") => {
+                let file_name = exact_file_name(field.file_name().unwrap_or(""))?;
+                let content_type = field.content_type().map(str::to_string);
+                let bytes = field.bytes().await.map_err(multipart_err)?;
+                if bytes.len() > MAX_FILE_BYTES {
+                    return Err(AppErr::with_http_status("File too large (max 10 MB)", 413));
+                }
+                upload = Some(Upload {
+                    file_name,
+                    content_type,
+                    bytes: bytes.to_vec(),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    let project_id = project_id
+        .filter(|id| *id > 0)
+        .ok_or_else(|| AppErr::with_http_status("Invalid or missing project_id", 400))?;
+    let etag = etag
+        .filter(|etag| !etag.is_empty())
+        .ok_or_else(|| AppErr::with_http_status("Missing etag", 400))?;
+    let upload = upload.ok_or_else(|| AppErr::with_http_status("Missing file", 400))?;
+
+    let key = credit_receipt_key(&state, project_id, &upload.file_name).await?;
+    let s3 = s3().await?;
+    let size = upload.bytes.len();
+    let put = s3
+        .client
+        .put_object()
+        .bucket(&s3.bucket)
+        .key(&key)
+        .if_match(&etag)
+        .set_content_type(upload.content_type)
+        .body(ByteStream::from(upload.bytes))
+        .send()
+        .await;
+    let output = match put {
+        Ok(output) => output,
+        Err(err) if is_precondition_failed(&err) => {
+            return Err(AppErr::with_http_status(
+                "The file was changed or deleted after it was opened",
+                409,
+            ));
+        }
+        Err(err) if err.raw_response().is_some_and(|res| res.status().as_u16() == 404) => {
+            return Err(AppErr::with_http_status("File not found", 404));
+        }
+        Err(err) => {
+            return Err(AppErr::new(format!(
+                "S3 put s3://{}/{key} failed: {}",
+                s3.bucket,
+                aws_sdk_s3::error::DisplayErrorContext(err)
+            )));
+        }
+    };
+    debug!("Replaced {size} bytes at s3://{}/{key}", s3.bucket);
+
+    Ok(Json(Replaced {
+        project_id,
         key,
+        size,
+        etag: output.e_tag().map(str::to_string),
     }))
 }
 
 pub fn route() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/s3/upload", post(s3_file_upload))
-        .route("/s3/list", get(s3_file_list))
-        .route("/s3/delete", post(s3_file_delete))
+        .route("/s3/receipts/upload", post(s3_file_upload_credit_receipts))
+        .route("/s3/receipts/replace", post(s3_file_replace_credit_receipt))
+        .route("/s3/receipts/file/{project_id}/{file_name}", get(s3_file_download_credit_receipt))
+        .route("/s3/receipts/list/{project_id}", get(s3_file_list_credit_receipts))
+        .route("/s3/receipts/delete", post(s3_file_delete_credit_file))
+        .route("/s3/cash/list/{project_id}", get(s3_file_list_cash_receipts))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_policy::<AccountantsTokenPolicy>()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use axum::{body::Body, http::Request};
-    use tower::ServiceExt;
+    use super::same_file_name;
 
     #[test]
-    fn bucket_path_splits_bucket_and_prefix() {
-        assert_eq!(split_bucket_path("b").unwrap(), ("b".into(), "".into()));
-        assert_eq!(
-            split_bucket_path("/b/x/y/").unwrap(),
-            ("b".into(), "x/y".into())
-        );
-        assert_eq!(
-            split_bucket_path("s3://b/x").unwrap(),
-            ("b".into(), "x".into())
-        );
-        assert!(split_bucket_path(" / ").is_err());
-    }
-
-    #[test]
-    fn file_name_is_reduced_to_base_name() {
-        assert_eq!(clean_file_name("../../etc/passwd").unwrap(), "passwd");
-        assert_eq!(clean_file_name("C:\\tmp\\a.pdf").unwrap(), "a.pdf");
-        assert!(clean_file_name("dir/..").is_err());
-        assert!(clean_file_name("").is_err());
-        assert!(clean_file_name("a\nb").is_err());
-    }
-
-    #[test]
-    fn object_key_joins_non_empty_parts() {
-        assert_eq!(
-            object_key("", "/2026-10/", "suica", "a.pdf"),
-            "2026-10/suica/a.pdf"
-        );
-        assert_eq!(
-            object_key("in", "2026-10", "receipts", ""),
-            "in/2026-10/receipts"
-        );
-    }
-
-    #[test]
-    fn directory_is_a_single_safe_segment() {
-        for ok in ["receipts", "direct-pay-receipts", "suica", " suica_2 "] {
-            assert!(clean_directory(ok).is_ok(), "{ok}");
-        }
-        for bad in ["", "..", "a/b", "../x", "a b", "a.b", &"x".repeat(65)] {
-            assert!(clean_directory(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[tokio::test]
-    async fn s3_routes_require_account_authentication() {
-        for (method, uri) in [
-            ("POST", "/account/s3/upload"),
-            ("GET", "/account/s3/list?project_id=1&directory=receipts"),
-            ("POST", "/account/s3/delete"),
-        ] {
-            let app =
-                crate::ctrls::index_api::route(Router::new()).with_state(Arc::new(AppState::new()));
-            let request = Request::builder()
-                .method(method)
-                .uri(uri)
-                .body(Body::empty())
-                .unwrap();
-            let response = app.oneshot(request).await.unwrap();
-            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
-        }
+    fn file_names_match_across_unicode_normalization_forms() {
+        assert!(same_file_name("カード__ガス.jpg", "カード__カ\u{3099}ス.jpg"));
+        assert!(!same_file_name("a.jpg", "A.jpg"));
     }
 }

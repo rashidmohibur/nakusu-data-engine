@@ -30,3 +30,6 @@ pub fn get_host() -> Result<String, AppErr> {
     let port: i32 =  AppEnv::get(ENV_SERVER_PORT)?;
     Ok(format!("{host}:{port}"))
 }
+
+pub const CREDIT_RECEIPTS_DIR: &str = "credit_receipts";
+pub const CASH_RECEIPTS_DIR: &str = "credit_receipts";

@@ -29,7 +29,13 @@ pub fn parse_rows(bytes: &[u8], project_id: i32) -> Result<Vec<Upsider>, AppErr>
     let rows = reader
         .records()
         .enumerate()
-        .map(|(index, record)| parse_row(&record.map_err(csv_error)?, project_id, index + 1))
+        .map(|(index, record)| {
+            parse_row(
+                &record.map_err(csv_error)?,
+                project_id,
+                i32::try_from(index + 1).unwrap_or(i32::MAX),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     if rows.is_empty() {
         return Err(AppErr::with_http_status(
@@ -43,7 +49,7 @@ pub fn parse_rows(bytes: &[u8], project_id: i32) -> Result<Vec<Upsider>, AppErr>
 fn parse_row(
     record: &csv::StringRecord,
     project_id: i32,
-    row_index: usize,
+    row_index: i32,
 ) -> Result<Upsider, AppErr> {
     let field_error = |field: &str| {
         AppErr::with_http_status(

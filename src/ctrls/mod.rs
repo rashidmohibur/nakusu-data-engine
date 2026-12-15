@@ -6,3 +6,4 @@ pub(crate) mod s3_account_api;
 pub(crate) mod mail_api;
 pub(crate) mod shop_rules_api;
 pub(crate) mod account_api;
+pub(crate) mod nakusu_api;

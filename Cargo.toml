@@ -18,6 +18,7 @@ aws-sdk-s3 = "1.165.0"
 zip = "9.9.0"
 csv = "1.4"
 encoding_rs = "0.8"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }

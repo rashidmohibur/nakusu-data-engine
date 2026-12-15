@@ -2,14 +2,22 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Multipart, State, multipart::MultipartError},
+    extract::{DefaultBodyLimit, Multipart, Path, State, multipart::MultipartError},
     routing::{get, post},
 };
+use nakusu_common::{Upsider, upsider::UpsiderReceiptRemapResult};
 use serde_json::{Value, json};
+use tracing::error;
 
 use crate::{
-    db_models::{project::ProjectRepo, upsider::UpsiderRepo}, help::{
-        auth::{AccountantsTokenPolicy, BearerClaims, RouterAuthExt}, err::AppErr, extract_zip::{extract_single_file_from_zip_bytes, is_zip_file}, state::AppState, upsider_csv::parse_rows,
+    ctrls::s3_account_api::list_credit_receipt_files,
+    db_models::{project::ProjectRepo, upsider::UpsiderRepo},
+    help::{
+        auth::{AccountantsTokenPolicy, BearerClaims, RouterAuthExt},
+        err::AppErr,
+        extract_zip::{extract_single_file_from_zip_bytes, is_zip_file},
+        state::AppState,
+        upsider_csv::parse_rows,
     },
 };
 
@@ -24,8 +32,9 @@ fn multipart_error(err: MultipartError) -> AppErr {
     AppErr::with_http_status(err.body_text(), i32::from(err.status().as_u16()))
 }
 
-/// POST /accounting/upsider: multipart `project_id` and `file` (CSV or single-file ZIP).
-/// Re-imports upsert by project, transaction date and settlement ID.
+/// POST /accounting/upsider/import: multipart `project_id` and `file` (CSV or single-file ZIP).
+/// Rows are matched by project, transaction date, and settlement ID.
+/// Re-imports preserve receipts. Only CSV data changes move a processed row to `MODIFIED`.
 async fn import_zip_file(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
@@ -91,11 +100,41 @@ async fn import_zip_file(
     ))
 }
 
+/// POST /accounting/upsider/remap/{project_id}: rebuild receipt links from S3.
+/// File names use `CARD_NAME__YYYY-MM-DD-HH-MM-SS__MERCHANT__AMOUNT[.ext]`.
+/// Returns changed rows after commit. Files without a match count toward `total`, not `matched`.
+async fn remap_image_with_upsider(
+    State(state): State<Arc<AppState>>,
+    Path(project_id): Path<i32>,
+) -> Result<Json<UpsiderReceiptRemapResult>, AppErr> {
+    let listing = list_credit_receipt_files(&state, project_id).await?;
+    let file_names = listing
+        .files
+        .into_iter()
+        .map(|file| file.file_name)
+        .collect();
+    let result = UpsiderRepo::new(state.pool().await?)
+        .remap_receipts(project_id, file_names)
+        .await?;
+    Ok(Json(result))
+}
+
+async fn list_upsider(State(state): State<Arc<AppState>>, Path(project_id): Path<i32>) -> Result<Json<Vec<Upsider>>, AppErr> {
+    let api = UpsiderRepo::new(state.pool().await?);
+    let r = api.fetch_by_project_id(project_id).await;
+    match r {
+        Ok(r) => Ok(Json(r)),
+        Err(e) => {
+            error!("Failed to execute the query {e}");
+            Err(e)
+        }
+    }
+}
+
 pub fn route() -> Router<Arc<AppState>> {
     Router::new()
-        .route(
-            "/upsider/import",
-            get(index).merge(post(import_zip_file).layer(DefaultBodyLimit::max(MAX_BODY_BYTES))),
-        )
+        .route("/upsider/import", get(index).merge(post(import_zip_file).layer(DefaultBodyLimit::max(MAX_BODY_BYTES))))
+        .route("/upsider/remap/{project_id}", post(remap_image_with_upsider))
+        .route("/upsider/list_upsider/{project_id}", get(list_upsider))
         .with_policy::<AccountantsTokenPolicy>()
 }

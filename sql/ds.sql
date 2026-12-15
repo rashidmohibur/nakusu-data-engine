@@ -28,7 +28,7 @@ DROP TABLE IF EXISTS tbl_upsider;
 CREATE TABLE tbl_upsider (
     upsider_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     project_id INT NOT NULL,
-    row_index INT UNSIGNED NOT NULL,
+    row_index INT NOT NULL,
     transaction_date VARCHAR(32) NOT NULL DEFAULT '',
     merchant VARCHAR(200) NOT NULL DEFAULT '',
     settlement_id VARCHAR(64) NOT NULL DEFAULT '',
