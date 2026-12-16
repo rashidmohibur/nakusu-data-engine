@@ -27,21 +27,21 @@ use unicode_normalization::UnicodeNormalization;
 use crate::{
     db_models::{project::ProjectRepo, upsider::UpsiderRepo}, help::{
         auth::{AccountantsTokenPolicy, RouterAuthExt}, env::AppEnv, err::AppErr, names::{
-            CASH_RECEIPTS_DIR, CREDIT_RECEIPTS_DIR, ENV_AWS_ACCESS_KEY_ID, ENV_AWS_REGION, ENV_AWS_SECRET_ACCESS_KEY, ENV_BUCKET_PATH,
+            CREDIT_RECEIPTS_DIR, ENV_AWS_ACCESS_KEY_ID, ENV_AWS_REGION, ENV_AWS_SECRET_ACCESS_KEY, ENV_BUCKET_PATH,
         }, state::AppState,
     },
 };
 
-const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+pub(super) const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 // Room for multipart boundaries, headers and the project_id field.
-const MAX_BODY_BYTES: usize = MAX_FILE_BYTES + 64 * 1024;
+pub(super) const MAX_BODY_BYTES: usize = MAX_FILE_BYTES + 64 * 1024;
 const MAX_FILE_NAME_CHARS: usize = 255;
 const MAX_DIRECTORY_CHARS: usize = 64;
 
-struct S3Target {
-    client: Client,
-    bucket: String,
-    prefix: String,
+pub(super) struct S3Target {
+    pub(super) client: Client,
+    pub(super) bucket: String,
+    pub(super) prefix: String,
 }
 
 static S3: OnceCell<S3Target> = OnceCell::const_new();
@@ -57,7 +57,7 @@ fn split_bucket_path(raw: &str) -> Result<(String, String), AppErr> {
     Ok((bucket.to_string(), prefix.trim_matches('/').to_string()))
 }
 
-async fn s3() -> Result<&'static S3Target, AppErr> {
+pub(super) async fn s3() -> Result<&'static S3Target, AppErr> {
     S3.get_or_try_init(|| async {
         let (bucket, prefix) = split_bucket_path(&AppEnv::get::<String>(ENV_BUCKET_PATH)?)?;
         // Fail early with a clear message; the SDK chain below reads the same variables.
@@ -80,7 +80,7 @@ async fn s3() -> Result<&'static S3Target, AppErr> {
 }
 
 /// Keeps only the base name, so clients cannot write outside the project directory.
-fn clean_file_name(raw: &str) -> Result<String, AppErr> {
+pub(super) fn clean_file_name(raw: &str) -> Result<String, AppErr> {
     let name = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     if name.is_empty() || name == "." || name == ".." || name.chars().any(char::is_control) {
         return Err(AppErr::with_http_status("Invalid file name", 400));
@@ -113,7 +113,7 @@ fn clean_directory(raw: &str) -> Result<String, AppErr> {
     Ok(dir.to_string())
 }
 
-fn object_key(prefix: &str, project_directory: &str, directory: &str, file_name: &str) -> String {
+pub(super) fn object_key(prefix: &str, project_directory: &str, directory: &str, file_name: &str) -> String {
     [prefix, project_directory.trim().trim_matches('/'), directory, file_name]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -121,7 +121,7 @@ fn object_key(prefix: &str, project_directory: &str, directory: &str, file_name:
         .join("/")
 }
 
-fn multipart_err(err: MultipartError) -> AppErr {
+pub(super) fn multipart_err(err: MultipartError) -> AppErr {
     AppErr::with_http_status(err.body_text(), err.status().as_u16() as i32)
 }
 
@@ -147,7 +147,7 @@ fn same_file_name(a: &str, b: &str) -> bool {
     a.nfc().eq(b.nfc())
 }
 
-fn is_precondition_failed<E>(err: &SdkError<E, HttpResponse>) -> bool {
+pub(super) fn is_precondition_failed<E>(err: &SdkError<E, HttpResponse>) -> bool {
     err.raw_response()
         .is_some_and(|res| res.status().as_u16() == StatusCode::PRECONDITION_FAILED.as_u16())
 }
@@ -274,7 +274,7 @@ fn valid_project_id(project_id: i32) -> Result<i32, AppErr> {
     Ok(project_id)
 }
 
-async fn project_directory(state: &AppState, project_id: i32) -> Result<String, AppErr> {
+pub(super) async fn project_directory(state: &AppState, project_id: i32) -> Result<String, AppErr> {
     let project_id = valid_project_id(project_id)?;
     Ok(ProjectRepo::new(state.pool().await?)
         .fetch_by_id(project_id)
@@ -296,13 +296,6 @@ pub(super) async fn list_credit_receipt_files(
     project_id: i32,
 ) -> Result<FileList, AppErr> {
     list_project_files(state, project_id, CREDIT_RECEIPTS_DIR).await
-}
-
-async fn s3_file_list_cash_receipts(
-    State(state): State<Arc<AppState>>,
-    Path(project_id): Path<i32>,
-) -> Result<Json<FileList>, AppErr> {
-    Ok(Json(list_project_files(&state, project_id, CASH_RECEIPTS_DIR).await?))
 }
 
 
@@ -573,7 +566,6 @@ pub fn route() -> Router<Arc<AppState>> {
         .route("/s3/receipts/file/{project_id}/{file_name}", get(s3_file_download_credit_receipt))
         .route("/s3/receipts/list/{project_id}", get(s3_file_list_credit_receipts))
         .route("/s3/receipts/delete", post(s3_file_delete_credit_file))
-        .route("/s3/cash/list/{project_id}", get(s3_file_list_cash_receipts))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_policy::<AccountantsTokenPolicy>()
 }

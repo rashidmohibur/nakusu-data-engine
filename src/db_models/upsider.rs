@@ -110,7 +110,7 @@ fn bind_upsider_csv_data<'q>(
         .bind(&u.registration_check_result)
 }
 
-fn encode_receipt_file_names(file_names: &[String]) -> Result<String, AppErr> {
+pub(crate) fn encode_receipt_file_names(file_names: &[String]) -> Result<String, AppErr> {
     serde_json::to_string(file_names).map_err(|e| AppErr::new(format!("[SERIALIZE ERROR]: {e}")))
 }
 

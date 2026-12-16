@@ -32,4 +32,4 @@ pub fn get_host() -> Result<String, AppErr> {
 }
 
 pub const CREDIT_RECEIPTS_DIR: &str = "credit_receipts";
-pub const CASH_RECEIPTS_DIR: &str = "credit_receipts";
+pub const CASH_RECEIPTS_DIR: &str = "cash_receipts";

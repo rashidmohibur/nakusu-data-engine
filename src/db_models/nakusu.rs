@@ -1,5 +1,5 @@
 
-use sqlx::{mysql::MySqlArguments, query::Query, MySql, MySqlPool};
+use sqlx::{mysql::MySqlArguments, query::Query, MySql, MySqlExecutor, MySqlPool};
 
 use crate::help::err::AppErr;
 pub use nakusu_common::Nakusu;
@@ -59,6 +59,20 @@ fn bind_nakusu_data<'q>(
         .bind(n.tax_amount)
 }
 
+pub(crate) async fn insert_nakusu<'e>(
+    executor: impl MySqlExecutor<'e>,
+    n: &Nakusu,
+) -> Result<u64, AppErr> {
+    let query = sqlx::query(concat!(
+        "INSERT INTO ",
+        nakusu_table!(),
+        " SET ",
+        nakusu_data_assignments!(),
+    ));
+    let result = bind_nakusu_data(query, n).execute(executor).await?;
+    Ok(result.rows_affected())
+}
+
 pub struct NakusuRepo<'a>  {
     pool: &'a MySqlPool,
 }
@@ -90,15 +104,7 @@ impl<'a> NakusuRepo<'a> {
 
     /// Lets the database generate the ID; `nakusu_id` on the entity is ignored.
     pub async fn insert(&self, n: &Nakusu) -> Result<u64, AppErr> {
-        let query = sqlx::query(concat!(
-            "INSERT INTO ",
-            nakusu_table!(),
-            " SET ",
-            nakusu_data_assignments!(),
-        ));
-        let result = bind_nakusu_data(query, n).execute(self.pool).await?;
-
-        Ok(result.rows_affected())
+        insert_nakusu(self.pool, n).await
     }
 
     pub async fn update(&self, n: &Nakusu) -> Result<u64, AppErr> {
